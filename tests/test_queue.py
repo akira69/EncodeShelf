@@ -101,14 +101,8 @@ def test_plex_hd_checks_decoder_level_and_warns_for_audio_and_subtitles(conversi
         validate_candidate(container, plan["profile"])
 
 
-@pytest.mark.parametrize("preset,codec", [
-    ("preserve", "hevc"), ("mp4", "hevc"), ("plex-hd", "h264"), ("hd60", "h264"),
-    ("plex-uhd", "hevc"), ("uhd60", "hevc"), ("cinema", "hevc"), ("compact", "hevc"),
-])
-def test_worker_checks_capacity_and_encodes_selected_preset(conversion, monkeypatch, tmp_path, preset, codec):
-    from encodeshelf.queue import plan_encode, enqueue, stage_job
-    from encodeshelf.files import fingerprint
-
+@pytest.fixture
+def mapped_worker(conversion, monkeypatch):
     settings, store, movie, _ = conversion
     locations = dict(settings.locations)
     report = locations["staging"].path / "capacity.json"
@@ -118,6 +112,22 @@ def test_worker_checks_capacity_and_encodes_selected_preset(conversion, monkeypa
     capacity = dict(time=time.time(), free_bytes=10**11, volume_id="scratch", worker_id="fixture",
                     worker_path=str(locations["scratch"].path), exchanges={str(locations["staging"].path): "staging"})
     report.write_text(json.dumps(capacity))
+    for key, value in dict(EXCHANGE=locations["staging"].path, SCRATCH=locations["scratch"].path,
+            CAPACITY_REPORT=report, LIBRARY_ID="fixture-lib", WORKER_ID="fixture").items():
+        monkeypatch.setenv("ENCODESHELF_" + key, str(value))
+    helper = Path(__file__).resolve().parents[1] / "tdarr/ffmpeg-encodeshelf"
+    return settings, store, movie, report, capacity, helper
+
+
+@pytest.mark.parametrize("preset,codec", [
+    ("preserve", "hevc"), ("mp4", "hevc"), ("plex-hd", "h264"), ("hd60", "h264"),
+    ("plex-uhd", "hevc"), ("uhd60", "hevc"), ("cinema", "hevc"), ("compact", "hevc"),
+])
+def test_worker_checks_capacity_and_encodes_selected_preset(mapped_worker, preset, codec):
+    from encodeshelf.queue import plan_encode, enqueue, stage_job
+    from encodeshelf.files import fingerprint
+
+    settings, store, movie, report, capacity, helper = mapped_worker
     if preset != "preserve":
         # MP4 marks the primary track default. Use it to exercise cross-container
         # and same-container plans without changing any stream dispositions.
@@ -135,11 +145,7 @@ def test_worker_checks_capacity_and_encodes_selected_preset(conversion, monkeypa
         assert manifest["version"] == 1 and "encoding" not in manifest
     else:
         assert manifest["version"] == 2 and manifest["encoding"] == plan["profile"]["encoding"]
-    target = locations["scratch"].path / ("candidate" + plan["target_extension"])
-    for key, value in dict(EXCHANGE=locations["staging"].path, SCRATCH=locations["scratch"].path,
-            CAPACITY_REPORT=report, LIBRARY_ID="fixture-lib", WORKER_ID="fixture").items():
-        monkeypatch.setenv("ENCODESHELF_" + key, str(value))
-    helper = Path(__file__).resolve().parents[1] / "tdarr/ffmpeg-encodeshelf"
+    target = settings.locations["scratch"].path / ("candidate" + plan["target_extension"])
     command = [str(helper), "ffmpeg", job["staged_path"], str(target)]
     report.write_text(json.dumps({**capacity, "free_bytes": 0}))
     denied = subprocess.run(command, capture_output=True)
@@ -151,6 +157,62 @@ def test_worker_checks_capacity_and_encodes_selected_preset(conversion, monkeypa
     from encodeshelf.media import validate_candidate
     assert validate_candidate(target, job["profile"])[1]["video_codec"] == codec
     assert fingerprint(movie["path"]) == movie["fingerprint"]
+
+
+@pytest.mark.parametrize("policy,expected_audio", [("english", ["eng", "eng"]), ("all", ["spa", "eng", "und", "eng"])])
+def test_audio_policy_preserves_selected_payloads_and_subtitle(mapped_worker, tmp_path, policy, expected_audio):
+    from encodeshelf.queue import plan_encode, enqueue, stage_job, manifest
+    from encodeshelf.media import validate_candidate
+
+    settings, store, movie, _, _, helper = mapped_worker
+    original = Path(movie["path"])
+    source = original.with_name("Multilingual.mkv")
+    sub = tmp_path / "captions.srt"
+    sub.write_text("1\n00:00:00,000 --> 00:00:00,500\nHola\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(original), "-f", "lavfi", "-i", "sine=f=400:d=1",
+                    "-f", "lavfi", "-i", "sine=f=800:d=1", "-i", str(sub),
+                    "-map", "1:a", "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "2:a", "-map", "3:s",
+                    "-c", "copy", "-c:a", "aac", "-metadata:s:a:0", "language=spa", "-disposition:a:0", "default",
+                    "-metadata:s:a:1", "language=eng", "-metadata:s:a:3", "language=eng", "-disposition:a:3", "comment",
+                    "-metadata:s:s:0", "language=spa", str(source)], check=True)
+    scan_root(settings, store, "movie")
+    item = next(f for f in list_files(settings, store)["items"] if f["path"] == str(source))
+    plan = plan_encode(settings, store, item["id"], "preserve", policy)
+    assert plan["eligible"], plan["reason"]
+    job = stage_job(settings, store, enqueue(settings, store, plan["id"]))
+    profile = job["profile"]
+    audio = [t for t in profile["tracks"] if t["type"] == "audio"]
+    assert [t["language"] for t in audio] == expected_audio
+    assert "default" in audio[0]["flags"] and "comment" in audio[-1]["flags"]
+    if policy == "english":
+        assert manifest(job)["stream_map"] == [1, 2, 4, 5]
+        assert any("Remove · stream 3 · untagged" in s for s in profile["audio_summary"])
+        assert manifest(job)["version"] == 3
+        with pytest.raises(ValueError, match="different audio selection"):
+            enqueue(settings, store, plan_encode(settings, store, item["id"])["id"])
+    target = settings.locations["scratch"].path / "candidate.mkv"
+    subprocess.run([str(helper), "ffmpeg", job["staged_path"], str(target)], check=True, capture_output=True)
+    validate_candidate(target, profile)
+    def digest(path, selector):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-map", selector,
+                                        "-c", "copy", "-f", "hash", "-"])
+    selected = [1, 3] if policy == "english" else range(4)
+    for out, src in enumerate(selected):
+        assert digest(source, f"0:a:{src}") == digest(target, f"0:a:{out}")
+    assert digest(source, "0:s:0") == digest(target, "0:s:0")
+
+
+def test_english_policy_uses_language_tags_and_keeps_a_retained_default():
+    from encodeshelf.media import select_english_audio
+
+    def track(language, flags):
+        return dict(type="audio", language=language, flags=flags, codec="aac", channels=2)
+
+    audio = [track("und", []), track("en-gb", []), track("eng", ["default"]), track("english", [])]
+    kept, selection = select_english_audio(audio)
+    assert kept == audio[1:] and selection["default_audio"] is None
+    with pytest.raises(ValueError, match="No audio track is tagged English"):
+        select_english_audio([track("und", []), track("fra", [])])
 
 
 def test_cleanup_preserves_foreign_candidate_and_manifest(conversion):

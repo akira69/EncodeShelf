@@ -173,7 +173,7 @@ def main(ffmpeg, input_path, output_path):
         raise ValueError("Expected a job input in the exchange and an unpublished scratch output")
     manifest = read_json(source.with_suffix(".json"))
     worker = os.environ["ENCODESHELF_WORKER_ID"]
-    if (manifest["version"] not in (1, 2) or manifest["library_id"] != os.environ["ENCODESHELF_LIBRARY_ID"]
+    if (manifest["version"] not in (1, 2, 3) or manifest["library_id"] != os.environ["ENCODESHELF_LIBRARY_ID"]
             or manifest["input"] != source.name or manifest["target_extension"] != output.suffix
             or manifest["scratch"]["worker_id"] != worker
             or source.stem != f'{UUID(manifest["job_id"]).hex}-{manifest["attempt"]}'
@@ -185,7 +185,22 @@ def main(ffmpeg, input_path, output_path):
     check_mount(exchange, manifest["staging"])
     check_mount(scratch, manifest["scratch"])
     index = manifest["video_index"]
-    prefix = [ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", str(source), "-map", "0",
+    mapping = ["-map", "0"]
+    if manifest["version"] == 3:
+        streams = manifest["stream_map"]
+        if (not isinstance(streams, list) or not all(type(i) is int and i >= 0 for i in streams)
+                or streams != sorted(set(streams)) or index >= len(streams)):
+            raise ValueError("Invalid reviewed stream mapping")
+        mapping = [arg for i in streams for arg in ("-map", f"0:{i}")]
+        default_audio = manifest["default_audio"]
+        if default_audio is not None:
+            if type(default_audio) is not int or not 0 <= default_audio < len(streams) or default_audio == index:
+                raise ValueError("Invalid reviewed audio disposition")
+            mapping += [f"-disposition:{default_audio}", "+default"]
+        else:
+            # An explicit no-op prevents FFmpeg from assigning unrequested defaults.
+            mapping += [f"-disposition:{index}", "+0"]
+    prefix = [ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", str(source), *mapping,
               "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", f"-pix_fmt:{index}", manifest["pixel_format"]]
     codec, attempts = encoder_options(manifest, index)
     mux = ["-f", "matroska"] if output.suffix == ".mkv" else [

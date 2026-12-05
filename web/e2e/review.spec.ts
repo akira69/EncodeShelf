@@ -310,6 +310,13 @@ test("playback presets explain target limits and recheck the exact source", asyn
   await expect(row.locator(".preset-details")).toContainText("8 Mbps video cap");
   const queue = row.getByRole("button", { name: "Queue conversion" });
   await expect(queue).toBeEnabled();
+  const audio = row.getByRole("combobox", { name: "Audio tracks", exact: true });
+  await expect(audio).toHaveValue("all");
+  await audio.selectOption("english");
+  await expect(row.locator(".preflight")).toContainText("No audio track is tagged English");
+  await expect(queue).toBeDisabled();
+  await audio.selectOption("all");
+  await expect(queue).toBeEnabled();
   await picker.selectOption("compact");
   await expect(row.locator(".preset-details")).toContainText("CPU CRF 26");
   await expect(queue).toBeEnabled();

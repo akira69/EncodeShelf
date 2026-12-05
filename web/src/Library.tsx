@@ -36,6 +36,8 @@ interface EncodePreset {
 }
 interface Plan {
   profile_id: string;
+  audio_policy: string;
+  profile?: { audio_summary?: string[] };
   presets: EncodePreset[];
   id: string;
   eligible: boolean;
@@ -47,21 +49,23 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
   const [plan, setPlan] = useState<Plan | null>(null),
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(""),
-    [profile, setProfile] = useState("preserve");
+    [profile, setProfile] = useState("preserve"),
+    [audio, setAudio] = useState("all");
   const [queued, setQueued] = useState(false);
-  async function prepare(id: string) {
+  async function prepare(id: string, audioPolicy = audio) {
     setBusy(true);
     setErr("");
     try {
-      setPlan(await api<Plan>("/encode-plans", "POST", { file_id: film.id, profile_id: id }));
+      setPlan(await api<Plan>("/encode-plans", "POST", { file_id: film.id, profile_id: id, audio_policy: audioPolicy }));
     } catch (e) {
       setErr(message(e));
     } finally {
       setBusy(false);
     }
   }
+  const current = plan?.profile_id === profile && plan?.audio_policy === audio;
   async function submit() {
-    if (!plan?.eligible || plan.profile_id !== profile) return;
+    if (!plan?.eligible || !current) return;
     setBusy(true);
     try {
       await api("/jobs", "POST", { plan_id: plan.id });
@@ -103,15 +107,27 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
               {" · "}{preset.container.startsWith(".") ? preset.container.slice(1).toUpperCase() : preset.container}
               {" · CPU CRF "}{preset.crf}{" · NVIDIA CQ "}{preset.cq}</p>
             {preset.limit && <p>{preset.max_bit_depth === 8 ? "8-bit SDR" : "8-bit or 10-bit SDR"} up to {preset.limit[0]} × {preset.limit[1]} at {preset.limit[2]} fps.
-              {" "}{preset.max_mbps} Mbps video cap. Audio and subtitles are copied.</p>}
+              {" "}{preset.max_mbps} Mbps video cap.</p>}
           </div>}
-          {plan.profile_id === profile && plan.reason && <p>{plan.reason}</p>}
-          {plan.profile_id === profile && plan.warnings.map((w) => (
+          <label>
+            Audio tracks
+            <select value={audio} disabled={busy} onChange={e => {
+              setAudio(e.target.value);
+              void prepare(profile, e.target.value);
+            }}>
+              <option value="all">Keep all audio</option>
+              <option value="english">Keep English only</option>
+            </select>
+          </label>
+          <p>{audio === "english" ? "Keep every English-tagged track. Remove other languages and untagged audio." : "Copy every audio track in its original format."} Subtitles are kept.</p>
+          {current && plan.profile?.audio_summary?.map(line => <p key={line}>{line}</p>)}
+          {current && plan.reason && <p>{plan.reason}</p>}
+          {current && plan.warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}
           <div className="buttons">
             <button disabled={busy} onClick={() => setPlan(null)}>Cancel</button>
-            <button className="primary" disabled={!plan.eligible || plan.profile_id !== profile || busy} onClick={submit}>
+            <button className="primary" disabled={!plan.eligible || !current || busy} onClick={submit}>
               Queue conversion
             </button>
           </div>

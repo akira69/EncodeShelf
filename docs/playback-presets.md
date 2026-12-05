@@ -2,7 +2,7 @@
 
 In **Library → Convert → Playback preset**, choose the device that runs the player. For example, use the Roku target when a Roku box runs Plex, even if the screen is a Samsung TV. For a built-in Plex app, check the TV's exact model and year. If the file already Direct Plays and its size suits you, you can leave it alone.
 
-<img src="screenshots/playback-preset.png" width="331" alt="Plex HD selected in Convert, with the H.264 quality settings, 1080p30 limit and 8 Mbps video cap.">
+<img src="screenshots/playback-preset.png" width="331" alt="Plex HD selected in Convert. English AAC will be kept as the default and Spanish AAC will be removed.">
 
 | Choose this preset | Best fit | Output video | Video cap | CPU CRF / NVIDIA CQ |
 | --- | --- | --- | --- | --- |
@@ -20,6 +20,12 @@ The quality settings are EncodeShelf starting points. Lower values retain more d
 ### When a source exceeds a target
 
 The four TV targets keep the source resolution, frame rate and bit depth. For example, a 1080p60 source exceeds the older smart TV target. Choose the 60 fps HD preset if your player supports it. The TV presets reject signaled HDR. EncodeShelf also blocks sources with HDR metadata it cannot verify, including PQ video. Preflight explains when a container change would alter or drop a track.
+
+### Choosing audio tracks
+
+**Convert → Audio tracks** defaults to **Keep all audio**. Choose **Keep English only** to copy every track tagged English, including alternate mixes and commentary. EncodeShelf uses the file's language tags. It lists the streams it will keep and remove, including untagged audio, before you queue the job and again at replacement confirmation. If the original default audio is removed, the first retained English track becomes the default unless another retained track already has that flag. If no track is tagged English, choose **Keep all audio** to proceed. Both options copy the selected audio without re-encoding and keep subtitles in every language.
+
+To use English-only filtering on an existing installation, update the EncodeShelf app, the Tdarr classic plugin and the worker helper together.
 
 ### Checking Plex playback
 

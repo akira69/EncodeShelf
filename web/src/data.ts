@@ -32,6 +32,7 @@ export interface Film extends Metrics {
 }
 export interface Job {
   preset_label?: string;
+  audio_policy?: string;
   id: string;
   file_id: string;
   state: string;

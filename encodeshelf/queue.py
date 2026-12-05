@@ -37,10 +37,10 @@ def verify_content(path, expected, expected_ctime=None, expected_digest=None):
     return digest, ctime
 
 
-def plan_encode(settings, store, file_id, profile_id="preserve"):
+def plan_encode(settings, store, file_id, profile_id="preserve", audio_policy="all"):
     item = get_file(settings, store, file_id)
     plan_id = str(uuid4())
-    plan = dict(id=plan_id, plan_id=plan_id, file_id=file_id, profile_id=profile_id,
+    plan = dict(id=plan_id, plan_id=plan_id, file_id=file_id, profile_id=profile_id, audio_policy=audio_policy,
                 eligible=False, warnings=[], reason=None, target_extension=None,
                 title=item["title"], root_id=item["root_id"], path=item["path"],
                 original=item["fingerprint"], created=time.time(),
@@ -50,7 +50,7 @@ def plan_encode(settings, store, file_id, profile_id="preserve"):
         if not service or not service.library_id:
             raise ValueError("Configure a dedicated Tdarr library before converting")
         ctime = change_time(item["path"],item["fingerprint"])
-        profile = media.inspect_source(item["path"], item["fingerprint"], profile_id)
+        profile = media.inspect_source(item["path"], item["fingerprint"], profile_id, audio_policy)
         if change_time(item["path"], item["fingerprint"]) != ctime:
             raise ValueError("Source changed during preflight")
         if PRESETS[profile_id].limit:
@@ -105,6 +105,8 @@ def enqueue(settings, store, plan_id):
             existing = public(prior)
             if existing.get("profile_id", "preserve") != plan.get("profile_id", "preserve"):
                 raise ValueError("This file already has an active job with a different playback preset. Open Review Queue to inspect it.")
+            if existing.get("audio_policy", "all") != plan.get("audio_policy", "all"):
+                raise ValueError("This file already has an active job with a different audio selection.")
             return existing
         if db.execute("SELECT 1 FROM path_claims WHERE path=?", (plan["path"],)).fetchone():
             raise ValueError("A replacement already owns this library path")
@@ -118,7 +120,7 @@ def enqueue(settings, store, plan_id):
         input_name = stem + Path(plan["path"]).suffix.lower()
         exchange = Path(bound["staging"]["path"])
         details = {k: plan[k] for k in ("path", "title", "root_id", "original", "profile", "profile_id",
-                                          "target_extension", "warnings","artwork_id","edition") if k in plan}
+                                          "target_extension", "warnings","artwork_id","edition","audio_policy") if k in plan}
         details.update(preset_label=PRESETS[plan.get("profile_id", "preserve")].label,
                        original_ctime_ns=ctime, bindings=bound, attempt=attempt, library=settings.services["tdarr"].library_id,
                        input_alias=str(Path(bound["staging"]["worker_path"]) / "input" / input_name),
@@ -159,6 +161,8 @@ def manifest(job):
         return {k:loc[k] for k in ("id","worker_id","volume_id","worker_path","mount_marker","marker_value","reserve_bytes") if k in loc}
     encoding = job["profile"].get("encoding")
     version_fields = dict(version=2, encoding=encoding) if encoding else dict(version=1)
+    if "stream_map" in job["profile"]:
+        version_fields.update(version=3, stream_map=job["profile"]["stream_map"], default_audio=job["profile"]["default_audio"])
     return dict(**version_fields, job_id=job["id"], attempt=job["attempt"], library_id=job["library"],
                 input=Path(job["staged_path"]).name, size=job["original"][2],
                 target_extension=job["target_extension"], video_index=job["profile"]["video_index"],
@@ -464,6 +468,7 @@ def retry_discard_cleanup(settings, store):
 class PlanRequest(BaseModel):
     file_id: str
     profile_id: str = "preserve"
+    audio_policy: str = "all"
 
 
 class JobRequest(BaseModel):
@@ -481,7 +486,7 @@ def run(request, fn, *args):
 
 @router.post("/encode-plans")
 def plan_api(request: Request, body: PlanRequest):
-    return {**run(request, plan_encode, body.file_id, body.profile_id), "presets": catalog()}
+    return {**run(request, plan_encode, body.file_id, body.profile_id, body.audio_policy), "presets": catalog()}
 
 
 @router.post("/jobs")

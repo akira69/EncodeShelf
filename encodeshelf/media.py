@@ -31,10 +31,41 @@ def inventory(probe):
     return tracks, chapters
 
 
-def inspect_source(path, expected, profile_id):
+def select_english_audio(tracks):
+    stream_map, summary, retained_audio = [], [], []
+    dropped_default = False
+    for source_index, track in enumerate(tracks):
+        if track["type"] != "audio":
+            stream_map.append(source_index)
+            continue
+        tag = track["language"]
+        english = tag == "english" or tag.replace("_", "-").partition("-")[0] in {"en", "eng"}
+        language = "untagged" if tag in {"", "und"} else tag
+        label = f"stream {source_index} · {language} · {track['codec'].upper()} · {track.get('channels', '?')} ch"
+        summary.append(("Keep" if english else "Remove") + " · " + label)
+        if english:
+            retained_audio.append(len(stream_map))
+            stream_map.append(source_index)
+        elif "default" in track["flags"]:
+            dropped_default = True
+    if not retained_audio:
+        raise ValueError("No audio track is tagged English. Choose Keep all audio to convert this file.")
+    retained = [tracks[i] for i in stream_map]
+    default_audio = None
+    if dropped_default and not any("default" in retained[i]["flags"] for i in retained_audio):
+        default_audio = retained_audio[0]
+        first = retained[default_audio]
+        first["flags"] = sorted([*first["flags"], "default"])
+        summary.append(f"New default audio · stream {stream_map[default_audio]}")
+    return retained, dict(stream_map=stream_map, default_audio=default_audio, audio_summary=summary)
+
+
+def inspect_source(path, expected, profile_id, audio_policy="all"):
     preset = PRESETS.get(profile_id)
     if preset is None:
         raise ValueError("Unknown conversion profile")
+    if audio_policy not in {"all", "english"}:
+        raise ValueError("Unknown audio track selection")
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix not in {".mp4", ".mkv", ".m4v", ".mov"}:
@@ -75,6 +106,11 @@ def inspect_source(path, expected, profile_id):
         except (KeyError, ValueError, ZeroDivisionError) as exc:
             raise ValueError("Cannot verify the nominal frame rate for this TV preset") from exc
         check_target(preset, video, nominal_rate)
+    selection = {}
+    video_index = videos[0]
+    if audio_policy == "english":
+        tracks, selection = select_english_audio(tracks)
+        video_index = selection["stream_map"].index(video_index)
     if muxer != "matroska":
         for kind in ("video", "audio"):
             group = [t for t in tracks if t["type"] == kind and "attached_pic" not in t["flags"]]
@@ -85,18 +121,18 @@ def inspect_source(path, expected, profile_id):
         for i, track in enumerate(tracks):
             allowed = {"audio": {"aac", "alac", "ac3", "eac3", "mp3"},
                        "subtitle": {"mov_text"}, "video": {"mjpeg", "png"}}
-            if i != videos[0] and track["codec"] not in allowed.get(track["type"], set()):
+            if i != video_index and track["codec"] not in allowed.get(track["type"], set()):
                 raise ValueError(f"Cannot preserve the {track['codec']} track in this container")
     elif suffix != ".mkv":
         # MP4 timed text and auxiliary data tracks cannot be stream-copied to Matroska.
         copyable = {"audio": {"aac", "ac3", "eac3", "alac", "flac", "mp3", "dts", "truehd", "opus", "vorbis"},
                     "subtitle": {"subrip", "ass", "dvd_subtitle", "hdmv_pgs_subtitle"}}
         for i, track in enumerate(tracks):
-            if i != videos[0] and track["codec"] not in copyable.get(track["type"], set()):
+            if i != video_index and track["codec"] not in copyable.get(track["type"], set()):
                 raise ValueError(f"Cannot verify a lossless copy of the {track['codec']} track into MKV. Choose an original-container preset.")
-    encoding = {} if profile_id in {"preserve", "mp4"} else {"encoding": preset.encoder()}
-    return dict(**encoding, profile_id=profile_id, target_extension=target, muxer=muxer,
-                video_index=videos[0], tracks=tracks, chapters=chapters, metrics=metrics)
+    encoding = {} if audio_policy == "all" and profile_id in {"preserve", "mp4"} else {"encoding": preset.encoder()}
+    return dict(**selection, **encoding, profile_id=profile_id, target_extension=target, muxer=muxer,
+                video_index=video_index, tracks=tracks, chapters=chapters, metrics=metrics)
 
 
 def validate_candidate(path, profile):

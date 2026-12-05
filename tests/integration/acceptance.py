@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 
 
-def run(base,origin,kind,action,retry_job=None,preset=None):
+def run(base,origin,kind,action,retry_job=None,preset=None,audio="all"):
     if not (base/"media/Movies/Fixture Film (2026)").is_dir():
         raise ValueError("Requires the generated media fixture")
     if action=="recover":
@@ -27,7 +27,7 @@ def run(base,origin,kind,action,retry_job=None,preset=None):
             raise ValueError("Fixture path mismatch")
         original=hashlib.sha256(local.read_bytes()).hexdigest()
         profile_id = preset or ("mp4" if action=="recover" else "preserve")
-        plan=post("encode-plans",{"file_id":file["id"],"profile_id":profile_id})
+        plan=post("encode-plans",{"file_id":file["id"],"profile_id":profile_id,"audio_policy":audio})
         assert plan["eligible"],plan["reason"]
         job=(post(f"jobs/{retry_job}/retry-encode",{}) if retry_job else post("jobs",{"plan_id":plan["id"]}))
         assert job["file_id"]==file["id"] and job["profile_id"]==profile_id
@@ -55,6 +55,8 @@ def run(base,origin,kind,action,retry_job=None,preset=None):
         if action in ("replace","recover"):
             confirm=post(path+"/replacement-plan",{"revision":job["revision"]})
             assert confirm["source"]==str(local)
+            if audio=="english":
+                assert confirm["audio_summary"]==plan["profile"]["audio_summary"]
             if action=="recover":
                 assert confirm["destination"]==str(local.with_suffix(".mp4")) and local.suffix==".mkv"
                 inject(base,origin)
@@ -80,8 +82,9 @@ if __name__=="__main__":
     p.add_argument("--kind",choices=["movies","shows"],default="movies")
     p.add_argument("--action",choices=["replace","discard","recover"],default="replace")
     p.add_argument("--retry-job")
+    p.add_argument("--audio", choices=["all", "english"], default="all")
     p.add_argument("--preset", help="Use a playback preset ID, for example plex-hd or uhd60")
     a=p.parse_args()
     if a.action=="recover" and a.preset:
         p.error("The recovery scenario uses its own extension-changing MP4 preset")
-    run(a.root.resolve(),a.origin,a.kind,a.action,a.retry_job,a.preset)
+    run(a.root.resolve(),a.origin,a.kind,a.action,a.retry_job,a.preset,a.audio)
