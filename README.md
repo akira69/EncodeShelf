@@ -11,6 +11,16 @@ EncodeShelf is a single-owner, self-hosted review queue for media conversions. B
 - Set separate locations for Tdarr scratch, staged files, previews, and original backups. The queue identifies the filesystem that is short on space.
 - Choose light, dark, or system appearance and one of twelve accent colors.
 
+## Screenshots
+
+These views use generated media. Storage paths and capacities are illustrative. Select an image to see it at full size.
+
+| Library | Review queue |
+| --- | --- |
+| [![Light-mode library with movies, duplicate versions, and an expandable series](docs/screenshots/library.png)](docs/screenshots/library.png) | [![Dark-mode queue showing original sizes, converted sizes, and potential savings](docs/screenshots/review-queue.png)](docs/screenshots/review-queue.png) |
+| **Comparison player** | **Storage and appearance** |
+| [![Synchronized wipe across the original and encoded frames of a generated fractal clip](docs/screenshots/comparison.png)](docs/screenshots/comparison.png) | [![Storage selectors, free-space reserves, and accent colors in Settings](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+
 ## Try it with generated media
 
 The installation guide starts a private Tdarr server, a mapped CPU worker, the web app and a generated movie and episode. It includes commands to replace the movie, discard the episode conversion, and recover an interrupted extension change. [Linux deployment and fixture instructions](docs/deployment.md)
