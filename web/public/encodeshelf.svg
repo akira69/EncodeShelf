@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>EncodeShelf</title>
+  <desc>A strip of three landscape frames, perforated above and below, folds into two shelves.</desc>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      :root { --logo-face: #c3afff; --logo-fold: #926cdd; }
+    }
+  </style>
+  <g id="mark" transform="translate(7 23) skewY(-8)">
+    <!-- The two shelves tuck behind the left-hand fold. -->
+    <path fill="var(--logo-face, #7752ba)"
+      d="M9 62h74L72 75H9z M9 87h105l-12 14H12z"/>
+    <path fill="var(--logo-fold, #513194)" d="M0 46l14 6v49L0 88z"/>
+
+    <!-- The even-odd subpaths punch matching holes through both edges of the stock. -->
+    <path fill="var(--logo-face, #7752ba)" fill-rule="evenodd" d="
+      M0 0h114v52H0z
+      M6 3h8v5H6z M18 3h8v5h-8z M30 3h8v5h-8z
+      M42 3h8v5h-8z M54 3h8v5h-8z M66 3h8v5h-8z
+      M78 3h8v5h-8z M90 3h8v5h-8z M102 3h7v5h-7z
+      M6 44h8v5H6z M18 44h8v5h-8z M30 44h8v5h-8z
+      M42 44h8v5h-8z M54 44h8v5h-8z M66 44h8v5h-8z
+      M78 44h8v5h-8z M90 44h8v5h-8z M102 44h7v5h-7z"/>
+    <!-- Three exposures of the same ridge as the camera pans and the sun rises. -->
+    <path fill="#241e30" d="M4 11h33v30H4z M41 11h32v30H41z M77 11h33v30H77z"/>
+    <g fill="var(--logo-face, #7752ba)">
+      <circle cx="30" cy="28" r="4.3"/>
+      <circle cx="63" cy="22" r="4.3"/>
+      <circle cx="95" cy="18" r="4.3"/>
+    </g>
+    <path fill="var(--logo-fold, #513194)" d="
+      M4 35l11-15 11 15 5-6 6 6v6H4z
+      M41 30l9-11 12 16 5-7 6 7v6H41z
+      M77 25l5-6 12 16 6-8 10 10v4H77z"/>
+  </g>
+</svg>
