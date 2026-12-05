@@ -87,6 +87,13 @@ def inspect_source(path, expected, profile_id):
                        "subtitle": {"mov_text"}, "video": {"mjpeg", "png"}}
             if i != videos[0] and track["codec"] not in allowed.get(track["type"], set()):
                 raise ValueError(f"Cannot preserve the {track['codec']} track in this container")
+    elif suffix != ".mkv":
+        # MP4 timed text and auxiliary data tracks cannot be stream-copied to Matroska.
+        copyable = {"audio": {"aac", "ac3", "eac3", "alac", "flac", "mp3", "dts", "truehd", "opus", "vorbis"},
+                    "subtitle": {"subrip", "ass", "dvd_subtitle", "hdmv_pgs_subtitle"}}
+        for i, track in enumerate(tracks):
+            if i != videos[0] and track["codec"] not in copyable.get(track["type"], set()):
+                raise ValueError(f"Cannot verify a lossless copy of the {track['codec']} track into MKV. Choose an original-container preset.")
     encoding = {} if profile_id in {"preserve", "mp4"} else {"encoding": preset.encoder()}
     return dict(**encoding, profile_id=profile_id, target_extension=target, muxer=muxer,
                 video_index=videos[0], tracks=tracks, chapters=chapters, metrics=metrics)

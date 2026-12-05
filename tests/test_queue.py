@@ -95,6 +95,8 @@ def test_plex_hd_checks_decoder_level_and_warns_for_audio_and_subtitles(conversi
     assert plan["eligible"], plan["reason"]
     assert any("audio transcoding" in w for w in plan["warnings"])
     assert any("subtitle" in w for w in plan["warnings"])
+    cinema = plan_encode(settings, store, item["id"], "cinema")
+    assert not cinema["eligible"] and "mov_text" in cinema["reason"]
     with pytest.raises(ValueError, match="decoder level"):
         validate_candidate(container, plan["profile"])
 
