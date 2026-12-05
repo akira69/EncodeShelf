@@ -1165,3 +1165,10 @@ th { font-weight: 600; }
 .preflight select { width: 100%; margin-block: 4px; }
 .preset-details { margin-block: 8px; color: var(--muted); line-height: 1.45; }
 .preset-details p + p { margin-top: 5px; }
+.track-checklist { margin: 10px 0; padding: 0; border: 0; min-width: 0; }
+.track-checklist legend { font-weight: 600; margin-bottom: 4px; }
+.track-checklist label { display: flex; gap: 8px; align-items: center; padding: 6px 0; cursor: pointer; }
+.track-checklist input { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; accent-color: var(--accent); }
+.track-checklist small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.audio-impact { border-block-start: 1px solid var(--border); padding-block: 8px; overflow-wrap: anywhere; }
+.audio-impact ul { padding-inline-start: 18px; margin: 4px 0; }

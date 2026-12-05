@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { TrackChecklist, RemovalSummary, type AudioTrack } from "./AudioTracks";
 import { api, message, bytes, bitrate, timecode, type Film, type PageData } from "./data";
 import {
   Film as FilmIcon,
@@ -37,7 +38,7 @@ interface EncodePreset {
 interface Plan {
   profile_id: string;
   audio_policy: string;
-  profile?: { audio_summary?: string[] };
+  audio_tracks: AudioTrack[];
   presets: EncodePreset[];
   id: string;
   eligible: boolean;
@@ -52,18 +53,21 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
     [profile, setProfile] = useState("preserve"),
     [audio, setAudio] = useState("all");
   const [queued, setQueued] = useState(false);
-  async function prepare(id: string, audioPolicy = audio) {
+  const [selection, setSelection] = useState<number[]>([]);
+  async function prepare(id: string, audioPolicy = audio, keep = selection) {
     setBusy(true);
     setErr("");
     try {
-      setPlan(await api<Plan>("/encode-plans", "POST", { file_id: film.id, profile_id: id, audio_policy: audioPolicy }));
+      setPlan(await api<Plan>("/encode-plans", "POST", { file_id: film.id, profile_id: id, audio_policy: audioPolicy,
+        ...(audioPolicy === "custom" ? { selected_audio: keep, reference_plan: plan?.id } : {}) }));
     } catch (e) {
       setErr(message(e));
     } finally {
       setBusy(false);
     }
   }
-  const current = plan?.profile_id === profile && plan?.audio_policy === audio;
+  const current = plan?.profile_id === profile && plan.audio_policy === audio &&
+    (audio !== "custom" || plan.audio_tracks.every(t => t.keep === selection.includes(t.index)));
   async function submit() {
     if (!plan?.eligible || !current) return;
     setBusy(true);
@@ -79,6 +83,8 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
     }
   }
   const preset = plan?.presets.find(option => option.id === profile);
+  const displayedTracks = (plan?.audio_tracks ?? []).map(t =>
+    audio === "custom" ? { ...t, keep: selection.includes(t.index) } : t);
   return (
     <div>
       <button className="outline" disabled={busy || queued} onClick={() => prepare(profile)}>
@@ -117,16 +123,23 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
             }}>
               <option value="all">Keep all audio</option>
               <option value="english">Keep English only</option>
+              {audio === "custom" && <option value="custom">Custom selection</option>}
             </select>
           </label>
-          <p>{audio === "english" ? "Keep every English-tagged track. Remove other languages and untagged audio." : "Copy every audio track in its original format."} Subtitles are kept.</p>
-          {current && plan.profile?.audio_summary?.map(line => <p key={line}>{line}</p>)}
+          <TrackChecklist tracks={displayedTracks} disabled={busy} onToggle={index => {
+            const keep = displayedTracks.filter(t => t.index === index ? !t.keep : t.keep).map(t => t.index);
+            setSelection(keep);
+            setAudio("custom");
+            void prepare(profile, "custom", keep);
+          }} />
+          {current && <RemovalSummary tracks={plan.audio_tracks} />}
+          <p>Selected audio is copied. All subtitles are kept.</p>
           {current && plan.reason && <p>{plan.reason}</p>}
           {current && plan.warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}
           <div className="buttons">
-            <button disabled={busy} onClick={() => setPlan(null)}>Cancel</button>
+            <button disabled={busy} onClick={() => { setPlan(null); setAudio("all"); setSelection([]); }}>Cancel</button>
             <button className="primary" disabled={!plan.eligible || !current || busy} onClick={submit}>
               Queue conversion
             </button>

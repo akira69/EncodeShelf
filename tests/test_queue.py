@@ -159,7 +159,8 @@ def test_worker_checks_capacity_and_encodes_selected_preset(mapped_worker, prese
     assert fingerprint(movie["path"]) == movie["fingerprint"]
 
 
-@pytest.mark.parametrize("policy,expected_audio", [("english", ["eng", "eng"]), ("all", ["spa", "eng", "und", "eng"])])
+@pytest.mark.parametrize("policy,expected_audio", [("english", ["eng", "eng"]), ("all", ["spa", "eng", "und", "eng"]),
+                                                   ("custom", ["spa", "eng"])])
 def test_audio_policy_preserves_selected_payloads_and_subtitle(mapped_worker, tmp_path, policy, expected_audio):
     from encodeshelf.queue import plan_encode, enqueue, stage_job, manifest
     from encodeshelf.media import validate_candidate
@@ -177,13 +178,23 @@ def test_audio_policy_preserves_selected_payloads_and_subtitle(mapped_worker, tm
                     "-metadata:s:s:0", "language=spa", str(source)], check=True)
     scan_root(settings, store, "movie")
     item = next(f for f in list_files(settings, store)["items"] if f["path"] == str(source))
-    plan = plan_encode(settings, store, item["id"], "preserve", policy)
+    original_plan = plan_encode(settings, store, item["id"])
+    plan = plan_encode(settings, store, item["id"], "preserve", policy,
+                       [0, 4] if policy == "custom" else None, original_plan["id"])
     assert plan["eligible"], plan["reason"]
     job = stage_job(settings, store, enqueue(settings, store, plan["id"]))
     profile = job["profile"]
     audio = [t for t in profile["tracks"] if t["type"] == "audio"]
     assert [t["language"] for t in audio] == expected_audio
     assert "default" in audio[0]["flags"] and "comment" in audio[-1]["flags"]
+    if policy == "custom":
+        assert [(t["index"], t["language"]) for t in job["audio_tracks"] if not t["keep"]] == [(2, "eng"), (3, "und")]
+        for selection in ([], [1], [18]):
+            assert not plan_encode(settings, store, item["id"], "preserve", policy, selection, plan["id"])["eligible"]
+        other = plan_encode(settings, store, item["id"], "preserve", policy, [0], plan["id"])
+        with pytest.raises(ValueError, match="different audio selection"):
+            enqueue(settings, store, other["id"])
+        assert not plan_encode(settings, store, item["id"], "preserve", policy, [0], "expired")["eligible"]
     if policy == "english":
         assert manifest(job)["stream_map"] == [1, 2, 4, 5]
         assert any("Remove · stream 3 · untagged" in s for s in profile["audio_summary"])
@@ -196,23 +207,28 @@ def test_audio_policy_preserves_selected_payloads_and_subtitle(mapped_worker, tm
     def digest(path, selector):
         return subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-map", selector,
                                         "-c", "copy", "-f", "hash", "-"])
-    selected = [1, 3] if policy == "english" else range(4)
+    selected = {"english": [1, 3], "all": range(4), "custom": [0, 3]}[policy]
     for out, src in enumerate(selected):
         assert digest(source, f"0:a:{src}") == digest(target, f"0:a:{out}")
     assert digest(source, "0:s:0") == digest(target, "0:s:0")
+    if policy == "custom":
+        source.touch()
+        scan_root(settings, store, "movie")
+        stale = plan_encode(settings, store, item["id"], "preserve", "custom", [0, 4], plan["id"])
+        assert not stale["eligible"] and "review the current tracks" in stale["reason"]
 
 
 def test_english_policy_uses_language_tags_and_keeps_a_retained_default():
-    from encodeshelf.media import select_english_audio
+    from encodeshelf.media import is_english, select_audio
 
     def track(language, flags):
         return dict(type="audio", language=language, flags=flags, codec="aac", channels=2)
 
     audio = [track("und", []), track("en-gb", []), track("eng", ["default"]), track("english", [])]
-    kept, selection = select_english_audio(audio)
+    kept, selection = select_audio(audio, {i for i, t in enumerate(audio) if is_english(t["language"])})
     assert kept == audio[1:] and selection["default_audio"] is None
-    with pytest.raises(ValueError, match="No audio track is tagged English"):
-        select_english_audio([track("und", []), track("fra", [])])
+    with pytest.raises(ValueError, match="Select at least one"):
+        select_audio(audio, set())
 
 
 def test_cleanup_preserves_foreign_candidate_and_manifest(conversion):

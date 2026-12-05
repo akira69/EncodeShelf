@@ -13,6 +13,7 @@ import {
 } from "./data";
 import { ComparePanel } from "./ComparePanel";
 import { Poster } from "./Library";
+import { RemovalSummary, readableAudioSummary, type AudioTrack } from "./AudioTracks";
 
 const sorts = {
   title: "Title",
@@ -24,6 +25,7 @@ const sorts = {
   created_at: "Date queued",
 };
 type Sort = keyof typeof sorts;
+
 interface Confirmation {
   confirmation_id: string;
   title: string;
@@ -31,6 +33,7 @@ interface Confirmation {
   destination: string;
   hardlink_warning?: string;
   audio_summary?: string[];
+  audio_tracks?: AudioTrack[] | null;
 }
 const original = (j: Job) => j.original_size ?? j.original?.[2];
 const candidate = (j: Job) => j.converted_size ?? j.candidate?.[2];
@@ -265,6 +268,7 @@ export function ReviewQueue({
                           <p className="path">{j.path}</p>
                           {j.preset_label && <p>Playback preset · {j.preset_label}</p>}
                           {j.audio_policy === "english" && <p>Audio tracks · English only</p>}
+                          {j.audio_policy === "custom" && <p>Audio tracks · Custom selection</p>}
                           <p>Original · {metric(j.original_metrics)}</p>
                           <p>Converted · {metric(j.candidate_metrics)}</p>
                           <p>Queued {new Date(j.created_at * 1000).toLocaleString()}</p>
@@ -438,7 +442,8 @@ export function ReviewQueue({
             <dd className="path">{plan.destination}</dd>
           </dl>
           {plan.hardlink_warning && <p className="warn">{plan.hardlink_warning}</p>}
-          {plan.audio_summary?.map(line => <p key={line}>{line}</p>)}
+          {plan.audio_tracks ? <RemovalSummary tracks={plan.audio_tracks} showKept /> :
+            plan.audio_summary?.map(line => <p key={line}>{readableAudioSummary(line)}</p>)}
           <div className="buttons">
             <button ref={cancel} onClick={closePlan}>
               Cancel

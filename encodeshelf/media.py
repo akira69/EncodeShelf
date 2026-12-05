@@ -31,7 +31,11 @@ def inventory(probe):
     return tracks, chapters
 
 
-def select_english_audio(tracks):
+def is_english(tag):
+    return tag == "english" or tag.replace("_", "-").partition("-")[0] in {"en", "eng"}
+
+
+def select_audio(tracks, keep):
     stream_map, summary, retained_audio = [], [], []
     dropped_default = False
     for source_index, track in enumerate(tracks):
@@ -39,17 +43,16 @@ def select_english_audio(tracks):
             stream_map.append(source_index)
             continue
         tag = track["language"]
-        english = tag == "english" or tag.replace("_", "-").partition("-")[0] in {"en", "eng"}
         language = "untagged" if tag in {"", "und"} else tag
         label = f"stream {source_index} · {language} · {track['codec'].upper()} · {track.get('channels', '?')} ch"
-        summary.append(("Keep" if english else "Remove") + " · " + label)
-        if english:
+        summary.append(("Keep" if source_index in keep else "Remove") + " · " + label)
+        if source_index in keep:
             retained_audio.append(len(stream_map))
             stream_map.append(source_index)
         elif "default" in track["flags"]:
             dropped_default = True
     if not retained_audio:
-        raise ValueError("No audio track is tagged English. Choose Keep all audio to convert this file.")
+        raise ValueError("Select at least one audio track to keep.")
     retained = [tracks[i] for i in stream_map]
     default_audio = None
     if dropped_default and not any("default" in retained[i]["flags"] for i in retained_audio):
@@ -60,11 +63,11 @@ def select_english_audio(tracks):
     return retained, dict(stream_map=stream_map, default_audio=default_audio, audio_summary=summary)
 
 
-def inspect_source(path, expected, profile_id, audio_policy="all"):
+def inspect_source(path, expected, profile_id, audio_policy="all", selected_audio=None, audio_tracks=None):
     preset = PRESETS.get(profile_id)
     if preset is None:
         raise ValueError("Unknown conversion profile")
-    if audio_policy not in {"all", "english"}:
+    if audio_policy not in {"all", "english", "custom"}:
         raise ValueError("Unknown audio track selection")
     path = Path(path)
     suffix = path.suffix.lower()
@@ -81,6 +84,22 @@ def inspect_source(path, expected, profile_id, audio_policy="all"):
             raise ValueError("Cannot verify source streams and duration") from exc
         if fingerprint(path) != expected:
             raise ValueError("Source changed during preflight")
+    available = {i for i, t in enumerate(tracks) if t["type"] == "audio"}
+    keep = available
+    if audio_policy == "custom":
+        if not isinstance(selected_audio, list) or any(type(i) is not int or i not in available for i in selected_audio):
+            raise ValueError("Audio selection contains an unknown source track. Open Convert again.")
+        keep = set(selected_audio)
+    elif audio_policy == "english":
+        keep = {i for i in available if is_english(tracks[i]["language"])}
+    if audio_tracks is not None:
+        for i in sorted(available):
+            track = tracks[i]
+            audio_tracks.append(dict(index=i, language=track["language"], codec=track["codec"], channels=track.get("channels"),
+                                     flags=list(track["flags"]), title=probe["streams"][i].get("tags", {}).get("title", ""),
+                                     keep=i in keep))
+    if audio_policy == "english" and not keep:
+        raise ValueError("No audio track is tagged English. Select a track to keep or choose Keep all audio.")
     target = preset.extension or suffix
     muxer = "matroska" if target == ".mkv" else "mov" if target == ".mov" else "mp4"
     if (("matroska" if suffix == ".mkv" else "mov") not in probe["format"]["format_name"].split(",")
@@ -108,8 +127,8 @@ def inspect_source(path, expected, profile_id, audio_policy="all"):
         check_target(preset, video, nominal_rate)
     selection = {}
     video_index = videos[0]
-    if audio_policy == "english":
-        tracks, selection = select_english_audio(tracks)
+    if audio_policy != "all":
+        tracks, selection = select_audio(tracks, keep)
         video_index = selection["stream_map"].index(video_index)
     if muxer != "matroska":
         for kind in ("video", "audio"):

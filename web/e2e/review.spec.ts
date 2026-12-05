@@ -329,6 +329,27 @@ test("playback presets explain target limits and recheck the exact source", asyn
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("checkboxes name the languages and individual streams being removed", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  const row = page.locator(".media-row").filter({ hasText: "Language study" });
+  await row.getByRole("button", { name: "Convert", exact: true }).click();
+  const spanish = row.getByRole("checkbox", { name: /Spanish/ });
+  const commentary = row.getByRole("checkbox", { name: /English.*Director commentary/ });
+  await expect(spanish).toBeChecked();
+  await expect(commentary).toBeChecked();
+  await row.getByRole("combobox", { name: "Audio tracks" }).selectOption("english");
+  const impact = row.locator(".audio-impact");
+  await expect(impact).toContainText("Audio to remove (2)");
+  await expect(impact).toContainText("Spanish");
+  await expect(impact).toContainText("Untagged audio");
+  await spanish.check();
+  await commentary.uncheck();
+  await expect(impact).toContainText("Director commentary");
+  await expect(impact).not.toContainText("Spanish");
+  await expect(row.getByRole("button", { name: "Queue conversion" })).toBeEnabled();
+});
+
 test("appearance follows the system and remembers an explicit choice across screens and sign-in", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page);

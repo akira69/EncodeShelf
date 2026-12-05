@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from .presets import PRESETS, catalog
 from . import media, storage, tdarr
@@ -37,11 +37,11 @@ def verify_content(path, expected, expected_ctime=None, expected_digest=None):
     return digest, ctime
 
 
-def plan_encode(settings, store, file_id, profile_id="preserve", audio_policy="all"):
+def plan_encode(settings, store, file_id, profile_id="preserve", audio_policy="all", selected_audio=None, reference_plan=None):
     item = get_file(settings, store, file_id)
     plan_id = str(uuid4())
     plan = dict(id=plan_id, plan_id=plan_id, file_id=file_id, profile_id=profile_id, audio_policy=audio_policy,
-                eligible=False, warnings=[], reason=None, target_extension=None,
+                eligible=False, warnings=[], audio_tracks=[], reason=None, target_extension=None,
                 title=item["title"], root_id=item["root_id"], path=item["path"],
                 original=item["fingerprint"], created=time.time(),
                 artwork_id=item.get("artwork_id"), edition=item.get("edition"))
@@ -50,9 +50,21 @@ def plan_encode(settings, store, file_id, profile_id="preserve", audio_policy="a
         if not service or not service.library_id:
             raise ValueError("Configure a dedicated Tdarr library before converting")
         ctime = change_time(item["path"],item["fingerprint"])
-        profile = media.inspect_source(item["path"], item["fingerprint"], profile_id, audio_policy)
+        if audio_policy == "custom":
+            with store.transaction() as db:
+                prior = storage.preference(db, "encode-plan:" + (reference_plan or ""), {})
+            if (prior.get("file_id") != file_id or prior.get("original") != item["fingerprint"]
+                    or prior.get("original_ctime_ns") != ctime):
+                raise ValueError("Source changed or the track list expired. Reopen Convert to review the current tracks.")
+        plan["original_ctime_ns"] = ctime
+        profile = media.inspect_source(item["path"], item["fingerprint"], profile_id, audio_policy, selected_audio, plan["audio_tracks"])
         if change_time(item["path"], item["fingerprint"]) != ctime:
             raise ValueError("Source changed during preflight")
+        if profile.get("default_audio") is not None:
+            promoted = profile["stream_map"][profile["default_audio"]]
+            for track in plan["audio_tracks"]:
+                if track["index"] == promoted:
+                    track["new_default"] = True
         if PRESETS[profile_id].limit:
             if (profile["tracks"][profile["video_index"]]["codec"] == profile["encoding"]["codec"]
                     and Path(item["path"]).suffix.lower() == profile["target_extension"]):
@@ -105,7 +117,8 @@ def enqueue(settings, store, plan_id):
             existing = public(prior)
             if existing.get("profile_id", "preserve") != plan.get("profile_id", "preserve"):
                 raise ValueError("This file already has an active job with a different playback preset. Open Review Queue to inspect it.")
-            if existing.get("audio_policy", "all") != plan.get("audio_policy", "all"):
+            if (existing.get("audio_policy", "all") != plan.get("audio_policy", "all") or
+                    (plan.get("audio_policy") == "custom" and existing["profile"]["stream_map"] != plan["profile"]["stream_map"])):
                 raise ValueError("This file already has an active job with a different audio selection.")
             return existing
         if db.execute("SELECT 1 FROM path_claims WHERE path=?", (plan["path"],)).fetchone():
@@ -129,6 +142,8 @@ def enqueue(settings, store, plan_id):
                        reason="Checking storage capacity", original_size=plan["original"][2],
                        original_metrics=plan["profile"]["metrics"], candidate=None,
                        scratch_estimate=plan["original"][2] + getattr(settings, "encoder_headroom_bytes", 0))
+        if plan.get("audio_policy", "all") != "all" and "audio_tracks" in plan:
+            details["audio_tracks"] = plan["audio_tracks"]
         db.execute("INSERT INTO jobs(id,file_id,state,details) VALUES(?,?,'waiting_space',?)",
                    (job_id, file_id, json.dumps(details)))
         plan["job_id"] = job_id
@@ -469,6 +484,8 @@ class PlanRequest(BaseModel):
     file_id: str
     profile_id: str = "preserve"
     audio_policy: str = "all"
+    selected_audio: list[StrictInt] | None = None
+    reference_plan: str | None = None
 
 
 class JobRequest(BaseModel):
@@ -486,7 +503,7 @@ def run(request, fn, *args):
 
 @router.post("/encode-plans")
 def plan_api(request: Request, body: PlanRequest):
-    return {**run(request, plan_encode, body.file_id, body.profile_id, body.audio_policy), "presets": catalog()}
+    return {**run(request, plan_encode, body.file_id, body.profile_id, body.audio_policy, body.selected_audio, body.reference_plan), "presets": catalog()}
 
 
 @router.post("/jobs")

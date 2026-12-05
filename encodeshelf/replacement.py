@@ -105,6 +105,7 @@ def plan_replacement(settings, store, job_id, revision):
         links=nlink,
         hardlink_warning=f"{nlink} hardlinks share these original bytes." if nlink > 1 else None,
         audio_summary=job.get("profile", {}).get("audio_summary", []),
+        audio_tracks=job.get("audio_tracks"),
         original=job["original"],
         candidate=job["candidate"],
         expires=time.time() + 300,

@@ -82,6 +82,12 @@ def serve():
         )
         for title in ("Mirror Lake", "North Window"):
             shutil.copyfile(source, source.with_name(title + " (2025).mkv"))
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-f", "lavfi", "-i", "sine=d=1",
+                        "-map", "0:v:0", "-map", "1:a", "-map", "1:a", "-map", "1:a", "-map", "1:a",
+                        "-c:v", "copy", "-c:a", "aac", "-metadata:s:a:0", "language=eng",
+                        "-metadata:s:a:1", "language=spa", "-metadata:s:a:2", "language=eng",
+                        "-metadata:s:a:2", "title=Director commentary", "-disposition:a:0", "default",
+                        str(source.with_name("Language study.mkv"))], check=True)
         for root_id in settings.roots:
             scan_root(settings, store, root_id)
         files = list_files(settings, store)["items"]

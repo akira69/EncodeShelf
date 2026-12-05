@@ -2,7 +2,7 @@
 
 In **Library → Convert → Playback preset**, choose the device that runs the player. For example, use the Roku target when a Roku box runs Plex, even if the screen is a Samsung TV. For a built-in Plex app, check the TV's exact model and year. If the file already Direct Plays and its size suits you, you can leave it alone.
 
-<img src="screenshots/playback-preset.png" width="331" alt="Plex HD selected in Convert. English AAC will be kept as the default and Spanish AAC will be removed.">
+<img src="screenshots/playback-preset.png" width="331" alt="Convert keeps the main English and Spanish tracks. The removal list names English director commentary and untagged audio.">
 
 | Choose this preset | Best fit | Output video | Video cap | CPU CRF / NVIDIA CQ |
 | --- | --- | --- | --- | --- |
@@ -23,7 +23,9 @@ The four TV targets keep the source resolution, frame rate and bit depth. For ex
 
 ### Choosing audio tracks
 
-**Convert → Audio tracks** defaults to **Keep all audio**. Choose **Keep English only** to copy every track tagged English, including alternate mixes and commentary. EncodeShelf uses the file's language tags. It lists the streams it will keep and remove, including untagged audio, before you queue the job and again at replacement confirmation. If the original default audio is removed, the first retained English track becomes the default unless another retained track already has that flag. If no track is tagged English, choose **Keep all audio** to proceed. Both options copy the selected audio without re-encoding and keep subtitles in every language.
+In **Convert → Tracks to keep**, every audio track starts checked. Uncheck any track to remove it, or start with **Keep English only** and adjust individual checkboxes. Each row shows the language, stream number, codec, channel count and any track title. This lets you keep an English surround mix while removing a separate English commentary track. Untagged tracks are labeled explicitly.
+
+**Audio to remove** lists the unchecked tracks by language before you queue. The replacement confirmation repeats this list alongside the tracks to keep. Keep at least one audio track when the source has audio. If you remove the default, the first retained track becomes the default unless another retained track already has that flag. Selected audio is copied without re-encoding, and subtitles in every language are kept.
 
 To use English-only filtering on an existing installation, update the EncodeShelf app, the Tdarr classic plugin and the worker helper together.
 
