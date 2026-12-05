@@ -1,0 +1,52 @@
+origin = "http://127.0.0.1:8080"
+database = "/state/library.db"
+password_file = "/config/owner-password"
+
+[roots.movies]
+kind = "movies"
+provider = "local"
+path = "/media"
+mount_marker = ".encodeshelf-location"
+allow_replace = false
+
+[locations.staging]
+label = "Shared exchange"
+path = "/exchange"
+roles = ["staging"]
+mount_marker = ".encodeshelf-location"
+worker_id = "encodeshelf-node"
+worker_path = "/exchange"
+volume_id = "staging"
+
+[locations.scratch]
+label = "Worker SSD"
+path = "/scratch"
+roles = ["scratch"]
+mount_marker = ".encodeshelf-location"
+worker_id = "encodeshelf-node"
+worker_path = "/cache"
+volume_id = "scratch"
+report_file = "/exchange/capacity.json"
+
+[locations.preview]
+label = "Preview cache"
+path = "/preview"
+roles = ["preview"]
+mount_marker = ".encodeshelf-location"
+
+[locations.recovery]
+label = "Original backups"
+path = "/recovery"
+roles = ["recovery"]
+mount_marker = ".encodeshelf-location"
+
+[selections]
+scratch = "scratch"
+staging = "staging"
+preview = "preview"
+recovery = "recovery"
+
+[services.tdarr]
+url = "http://tdarr.example.invalid:8266"
+library_id = "encodeshelf"
+token_file = "/config/tdarr-api-key"

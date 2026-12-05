@@ -1,0 +1,5 @@
+services:
+  encodeshelf:
+    command: ["python", "-m", "uvicorn", "--app-dir", "/fixture", "crash_factory:application", "--factory", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ./crash_factory.py:/fixture/crash_factory.py:ro

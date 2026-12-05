@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#292331" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const accent = localStorage.getItem("encodeshelf.accent");
+        if (accent) document.documentElement.dataset.accent = accent;
+        const saved = localStorage.getItem("encodeshelf.appearance");
+        if (saved === "light" || saved === "dark") document.documentElement.dataset.appearance = saved;
+      } catch {}
+    </script>
+    <style>
+      :root{color-scheme:light dark;background:light-dark(#f5f3ee,#16151b)}
+      :root[data-appearance="dark"]{color-scheme:dark}
+      :root[data-appearance="light"]{color-scheme:light}
+    </style>
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/encodeshelf.svg" />
+    <title>EncodeShelf</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/App.tsx"></script>
+  </body>
+</html>

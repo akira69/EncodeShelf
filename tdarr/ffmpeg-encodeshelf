@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Standalone Tdarr node executable for an EncodeShelf manifest."""
+from collections import defaultdict
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from uuid import UUID
+
+
+def read_json(path):
+    if path.resolve(strict=True) != path or path.stat().st_size > 16384:
+        raise ValueError("Invalid profile or capacity report path")
+    return json.loads(path.read_bytes())
+
+
+def check_mount(path, config):
+    if path.resolve(strict=True) != path or str(path) != config["worker_path"]:
+        raise ValueError("Unexpected worker mount path")
+    if marker := config["mount_marker"]:
+        probe = path / marker
+        if (not probe.is_relative_to(path) or probe.resolve(strict=True) != probe
+                or probe.stat().st_size > 512 or probe.read_text().strip() != config["marker_value"]):
+            raise ValueError("Unexpected worker mount marker")
+    elif not path.is_mount():
+        raise ValueError("Worker mount identity unavailable")
+
+
+def check_capacity(manifest, exchange, scratch, leases):
+    report = read_json(Path(os.environ["ENCODESHELF_CAPACITY_REPORT"]))
+    if (not 0 <= time.time() - report["time"] < 45 or report["worker_id"] != os.environ["ENCODESHELF_WORKER_ID"]
+            or report["volume_id"] != manifest["scratch"]["volume_id"] or report["worker_path"] != str(scratch)
+            or report["exchanges"].get(str(exchange)) != manifest["staging"]["id"]):
+        raise ValueError("Worker capacity report is stale or mismatched")
+    pool = "pool:" + report["volume_id"]
+    available = {pool: report["free_bytes"]}
+    for mount in (scratch, exchange):
+        stats = os.statvfs(mount)
+        if stats.f_flag & os.ST_RDONLY:
+            raise ValueError("Worker mount is read-only")
+        available[f"dev:{mount.stat().st_dev}"] = stats.f_bavail * stats.f_frsize
+    required = defaultdict(int)
+    scratch_volume = f"dev:{scratch.stat().st_dev}"
+    exchange_volume = f"dev:{exchange.stat().st_dev}"
+    for lease in leases:
+        materialized = Path(lease["temporary"]).stat().st_size
+        remaining = max(0, lease["scratch_estimate"] - materialized)
+        required[pool] += remaining
+        required[scratch_volume] += remaining
+        required[exchange_volume] += max(lease["size"], materialized)
+    # Filesystem device numbers are local to each host. Carry role-specific floors across the mapping.
+    floors = dict(manifest["reserves"])
+    for volume,role in ((scratch_volume,"scratch"),(exchange_volume,"staging")):
+        floors[volume] = max(floors.get(volume,0),manifest[role].get("reserve_bytes",0))
+    if scratch_volume==exchange_volume:
+        available[scratch_volume]=min(available[scratch_volume],available[pool])
+    for volume, size in required.items():
+        if available[volume] < size + floors.get(volume, 0):
+            raise ValueError("Insufficient worker capacity on " + volume)
+
+
+@contextmanager
+def reserve(manifest, exchange, scratch, temporary):
+    folder = scratch / ".encodeshelf-reservations"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if folder.resolve() != folder:
+        raise ValueError("Invalid reservation directory")
+    with (folder / "lock").open("a") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        lease = tempfile.NamedTemporaryFile(mode="w+", prefix="lease-", dir=folder, delete=False)
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            own = dict(size=manifest["size"], scratch_estimate=manifest["scratch_estimate"], temporary=str(temporary))
+            json.dump(own, lease)
+            lease.flush()
+
+            def check():
+                fcntl.flock(gate, fcntl.LOCK_EX)
+                try:
+                    active = [own]
+                    for entry in folder.glob("lease-*"):
+                        if str(entry) == lease.name:
+                            continue
+                        with entry.open() as peer:
+                            try:
+                                fcntl.flock(peer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                active.append(json.load(peer))
+                            else:
+                                entry.unlink()
+                    check_capacity(manifest, exchange, scratch, active)
+                finally:
+                    fcntl.flock(gate, fcntl.LOCK_UN)
+
+            check()
+            yield check
+        finally:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            Path(lease.name).unlink(missing_ok=True)
+            lease.close()
+            fcntl.flock(gate, fcntl.LOCK_UN)
+
+
+def encode(command, check):
+    check()
+    proc = subprocess.Popen(command)
+    try:
+        while True:
+            try:
+                return proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                check()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def main(ffmpeg, input_path, output_path):
+    source, output = Path(input_path), Path(output_path)
+    exchange = Path(os.environ["ENCODESHELF_EXCHANGE"])
+    scratch = Path(os.environ["ENCODESHELF_SCRATCH"])
+    if (source.parent != exchange / "input" or source.resolve(strict=True) != source
+            or not source.is_file() or not re.fullmatch(r"[0-9a-f]{32}-[0-9a-f]{32}", source.stem)
+            or output.parent.resolve(strict=True) != output.parent or not output.parent.is_relative_to(scratch)
+            or output.exists() or output.is_symlink()):
+        raise ValueError("Expected a job input in the exchange and an unpublished scratch output")
+    manifest = read_json(source.with_suffix(".json"))
+    worker = os.environ["ENCODESHELF_WORKER_ID"]
+    if (manifest["version"] != 1 or manifest["library_id"] != os.environ["ENCODESHELF_LIBRARY_ID"]
+            or manifest["input"] != source.name or manifest["target_extension"] != output.suffix
+            or manifest["scratch"]["worker_id"] != worker
+            or source.stem != f'{UUID(manifest["job_id"]).hex}-{manifest["attempt"]}'
+            or manifest["size"] != source.stat().st_size or manifest["scratch_estimate"] < manifest["size"]
+            or output.suffix not in {".mkv", ".mov", ".m4v", ".mp4"}
+            or manifest["pixel_format"] not in {"yuv420p", "yuv420p10le"}
+            or type(manifest["video_index"]) != int or not 0 <= manifest["video_index"] < 256):
+        raise ValueError("Manifest does not identify this worker input and output")
+    check_mount(exchange, manifest["staging"])
+    check_mount(scratch, manifest["scratch"])
+    index = manifest["video_index"]
+    prefix = [ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", str(source), "-map", "0",
+              "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", f"-pix_fmt:{index}", manifest["pixel_format"]]
+    mux = ["-f", "matroska"] if output.suffix == ".mkv" else [
+        f"-tag:{index}", "hvc1", "-movflags", "+faststart", "-f", "mov" if output.suffix == ".mov" else "mp4"]
+    attempts = [[f"-c:{index}", "hevc_nvenc", "-preset", "p7", "-rc", "vbr", "-cq", "25", f"-b:{index}", "0"],
+                [f"-c:{index}", "libx265", "-preset", "slow", "-crf", "22",
+                 "-x265-params", "pools=2:frame-threads=2"]]
+    fd, temporary_path = tempfile.mkstemp(dir=output.parent, prefix=".encodeshelf-", suffix=output.suffix)
+    os.close(fd)
+    temporary = Path(temporary_path)
+    try:
+        with reserve(manifest, exchange, scratch, temporary) as check:
+            for options in attempts:
+                print(f'EncodeShelf {manifest["job_id"]} attempt {manifest["attempt"]} using {options[1]}', flush=True)
+                result = encode(prefix + options + mux + [str(temporary)], check)
+                if result == 0:
+                    check()
+                    with temporary.open("rb") as f:
+                        os.fsync(f.fileno())
+                    os.link(temporary, output)
+                    return 0
+                if result < 0:
+                    return 128 - result
+            return result
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    def interrupt(signum, _frame):
+        raise SystemExit(128 + signum)
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, interrupt)
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print("EncodeShelf: " + str(error), file=sys.stderr)
+        sys.exit(1)

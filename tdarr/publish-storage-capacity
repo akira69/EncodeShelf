@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Atomically publish backing-pool or worker capacity for the selected scratch volume."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+
+def thin_pool_free(name):
+    if not re.fullmatch(r"[A-Za-z0-9_+.][A-Za-z0-9_+.\-]*", name):
+        raise ValueError("Invalid device-mapper pool name")
+
+    def read(verb):
+        lines = subprocess.check_output(["dmsetup", verb, name], text=True, timeout=8).splitlines()
+        if len(lines) != 1:
+            raise ValueError("Expected one thin-pool target")
+        return lines[0].split()
+
+    table, status = read("table"), read("status")
+    if len(table) < 6 or len(status) < 8 or table[2] != "thin-pool" or status[2] != "thin-pool":
+        raise ValueError("Unrecognized thin-pool target")
+    used, total = map(int, status[5].split("/"))
+    meta_used, meta_total = map(int, status[4].split("/"))
+    block_sectors = int(table[5])
+    if (
+        status[7] != "rw"
+        or not 0 <= meta_used < meta_total
+        or not 0 <= used <= total
+        or block_sectors <= 0
+    ):
+        return 0
+    return (total - used) * block_sectors * 512
+
+
+def publish(output, report):
+    with tempfile.NamedTemporaryFile(mode="w", dir=output.parent, delete=False) as f:
+        json.dump(report, f)
+        f.flush()
+        os.fchmod(f.fileno(), 0o644)
+        os.fsync(f.fileno())
+    os.replace(f.name, output)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--volume-id", required=True)
+    p.add_argument("--thin-pool", help="Publish physical free bytes from this host dm-thin target")
+    p.add_argument("--worker-id")
+    p.add_argument("--scratch", type=Path)
+    p.add_argument("--exchange", action="append", metavar="PATH=LOCATION_ID")
+    p.add_argument("--backing-path", action="append", default=[])
+    p.add_argument("--backing-report", type=Path)
+    args = p.parse_args()
+    stamp = time.time()
+    if args.thin_pool:
+        free = thin_pool_free(args.thin_pool)
+        publish(args.output, dict(time=stamp, volume_id=args.volume_id, free_bytes=free))
+        return
+    if not args.worker_id or not args.scratch or not args.exchange:
+        p.error("Worker reports require --worker-id, --scratch and --exchange")
+    if (args.scratch / ".encodeshelf-location").read_text().strip() != args.volume_id:
+        p.error("Scratch mount identity mismatch")
+    exchanges = {}
+    for mapping in args.exchange:
+        path, location = mapping.rsplit("=", 1)
+        if (Path(path) / ".encodeshelf-location").read_text().strip() != location:
+            p.error("Exchange mount identity mismatch")
+        exchanges[path] = location
+    free = []
+    for path in [args.scratch, *args.backing_path]:
+        fs = os.statvfs(path)
+        if path == args.scratch and fs.f_flag & os.ST_RDONLY:
+            p.error("Scratch is read-only")
+        free.append(fs.f_bavail * fs.f_frsize)
+    if args.backing_report:
+        with args.backing_report.open() as stream:
+            backing = json.loads(stream.read(16384))
+        if (
+            backing["volume_id"] != args.volume_id
+            or not 0 <= stamp - backing["time"] < 45
+            or int(backing["free_bytes"]) < 0
+        ):
+            p.error("Stale or mismatched backing-pool report")
+        free.append(int(backing["free_bytes"]))
+        stamp = backing["time"]
+    publish(
+        args.output,
+        dict(
+            time=stamp,
+            worker_id=args.worker_id,
+            volume_id=args.volume_id,
+            worker_path=str(args.scratch),
+            exchanges=exchanges,
+            free_bytes=min(free),
+        ),
+    )
+
+
+if __name__ == "__main__":
+    main()

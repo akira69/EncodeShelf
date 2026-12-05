@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "encodeshelf"
+version = "0.1.0"
+description = "Self-hosted, exact-file encode review"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+include = ["encodeshelf*"]
+
+[tool.setuptools.package-data]
+encodeshelf = ["schema/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

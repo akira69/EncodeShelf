@@ -1,0 +1,19 @@
+services:
+  encodeshelf:
+    extends:
+      file: ../../../compose.yml
+      service: encodeshelf
+    user: "${FIXTURE_UID:-1000}:${FIXTURE_GID:-1000}"
+    ports: !reset []
+    environment:
+      ENCODESHELF_CONFIG: ${FIXTURE_ROOT}/app-state/config.toml
+    volumes: !override
+      - ${FIXTURE_ROOT}/app-state:${FIXTURE_ROOT}/app-state
+      - ${FIXTURE_ROOT}/media:${FIXTURE_ROOT}/media
+      - ${FIXTURE_ROOT}/exchange:${FIXTURE_ROOT}/exchange
+      - ${FIXTURE_ROOT}/scratch:${FIXTURE_ROOT}/scratch
+      - ${FIXTURE_ROOT}/preview:${FIXTURE_ROOT}/preview
+      - ${FIXTURE_ROOT}/recovery:${FIXTURE_ROOT}/recovery
+  gateway:
+    ports:
+      - "127.0.0.1:${FIXTURE_APP_PORT:-18267}:8080"

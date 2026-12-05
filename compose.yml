@@ -1,0 +1,40 @@
+services:
+  encodeshelf:
+    image: encodeshelf:local
+    build: .
+    user: "${ENCODESHELF_UID:-1000}:${ENCODESHELF_GID:-1000}"
+    ports:
+      - "127.0.0.1:${ENCODESHELF_PORT:-8080}:8080"
+    environment:
+      ENCODESHELF_CONFIG: /config/config.toml
+    volumes:
+      - type: bind
+        source: ${ENCODESHELF_CONFIG_DIR:-./instance/config}
+        target: /config
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_STATE_DIR:-./instance/state}
+        target: /state
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_MEDIA_DIR:-./instance/media}
+        target: /media
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_EXCHANGE_DIR:-./instance/exchange}
+        target: /exchange
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_SCRATCH_DIR:-./instance/scratch}
+        target: /scratch
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_PREVIEW_DIR:-./instance/preview}
+        target: /preview
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ENCODESHELF_BACKUP_DIR:-./instance/recovery}
+        target: /recovery
+        bind: {create_host_path: false}

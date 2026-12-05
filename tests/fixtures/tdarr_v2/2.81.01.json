@@ -1,0 +1,144 @@
+{
+  "version": "2.81.01",
+  "description": "Example responses for one failed encode and one successful retry on the same staged file. Identifiers, paths and timestamps are synthetic.",
+  "request": {
+    "data": {
+      "start": 0,
+      "pageSize": 10,
+      "filters": [],
+      "sorts": [],
+      "opts": {}
+    }
+  },
+  "samples": [
+    {
+      "endpoint": "/api/v2/client/jobs",
+      "response": {
+        "array": [
+          {
+            "_id": "ExampleErr",
+            "status": "Transcode error",
+            "job": {
+              "version": "2.81.01",
+              "footprintId": "Example01",
+              "jobId": "ExampleErr",
+              "start": 1700000000000,
+              "type": "transcode",
+              "fileId": "Example01()2.81.01()transcode()ExampleErr()1700000000000.txt"
+            },
+            "file": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+            "DB": "encodeshelf-fixture",
+            "fileSizeStartGB": 0.0007129032164812088,
+            "fileSizeEndGB": 0
+          }
+        ]
+      }
+    },
+    {
+      "endpoint": "/api/v2/client/staged",
+      "response": {
+        "array": [
+          {
+            "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+            "status": "processing",
+            "job": {
+              "version": "2.81.01",
+              "footprintId": "Example01",
+              "jobId": "ExampleOk1",
+              "start": 1700000120000,
+              "type": "transcode",
+              "fileId": "Example01()2.81.01()transcode()ExampleOk1()1700000120000.txt"
+            },
+            "originalLibraryFile": {
+              "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "file": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "DB": "encodeshelf-fixture"
+            }
+          }
+        ],
+        "totalCount": 1
+      }
+    },
+    {
+      "endpoint": "/api/v2/client/staged",
+      "response": {
+        "array": [
+          {
+            "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+            "status": "transcodeSuccess",
+            "job": {
+              "version": "2.81.01",
+              "footprintId": "Example01",
+              "jobId": "ExampleOk1",
+              "start": 1700000120000,
+              "type": "transcode",
+              "fileId": "Example01()2.81.01()transcode()ExampleOk1()1700000120000.txt"
+            },
+            "originalLibraryFile": {
+              "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "file": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "DB": "encodeshelf-fixture"
+            },
+            "lastCompletedCacheFile": {
+              "_id": "/cache/tdarr/tdarr-workDir2-ExampleOk1/00000000000040008000000000000001-00000000000040008000000000000002-TdarrCacheFile-Example02.mkv",
+              "file": "/cache/tdarr/tdarr-workDir2-ExampleOk1/00000000000040008000000000000001-00000000000040008000000000000002-TdarrCacheFile-Example02.mkv"
+            }
+          }
+        ],
+        "totalCount": 1
+      }
+    },
+    {
+      "endpoint": "/api/v2/client/staged",
+      "response": {
+        "array": [
+          {
+            "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+            "status": "accepted",
+            "job": {
+              "version": "2.81.01",
+              "footprintId": "Example01",
+              "jobId": "ExampleOk1",
+              "start": 1700000120000,
+              "type": "transcode",
+              "fileId": "Example01()2.81.01()transcode()ExampleOk1()1700000120000.txt"
+            },
+            "originalLibraryFile": {
+              "_id": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "file": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+              "DB": "encodeshelf-fixture"
+            },
+            "lastCompletedCacheFile": {
+              "_id": "/cache/tdarr/tdarr-workDir2-ExampleOk1/00000000000040008000000000000001-00000000000040008000000000000002-TdarrCacheFile-Example02.mkv",
+              "file": "/cache/tdarr/tdarr-workDir2-ExampleOk1/00000000000040008000000000000001-00000000000040008000000000000002-TdarrCacheFile-Example02.mkv"
+            }
+          }
+        ],
+        "totalCount": 1
+      }
+    },
+    {
+      "endpoint": "/api/v2/client/jobs",
+      "response": {
+        "array": [
+          {
+            "_id": "ExampleOk1",
+            "status": "Transcode success",
+            "job": {
+              "version": "2.81.01",
+              "footprintId": "Example01",
+              "jobId": "ExampleOk1",
+              "start": 1700000120000,
+              "type": "transcode",
+              "fileId": "Example01()2.81.01()transcode()ExampleOk1()1700000120000.txt"
+            },
+            "file": "/exchange/input/00000000000040008000000000000001-00000000000040008000000000000002.mkv",
+            "DB": "encodeshelf-fixture",
+            "fileSizeStartGB": 0.0007129032164812088,
+            "fileSizeEndGB": 0.00014980975538492203
+          }
+        ]
+      }
+    }
+  ]
+}

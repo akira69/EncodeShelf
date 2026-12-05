@@ -1,0 +1,55 @@
+name: encodeshelf-tdarr-fixture
+services:
+  tdarr:
+    image: ghcr.io/haveagitgat/tdarr:2.81.01@sha256:71360670ac0c39e1bb8daf2b0c5c9ebb92b5d41e79c54128f2cea5bbdc32ddf2
+    cpus: 2
+    mem_limit: 3g
+    environment:
+      TZ: UTC
+      PUID: "${FIXTURE_UID:-1000}"
+      PGID: "${FIXTURE_GID:-1000}"
+      UMASK: "002"
+      serverIP: "0.0.0.0"
+      serverURL: "http://127.0.0.1:8266"
+      serverPort: "8266"
+      webUIPort: "8265"
+      inContainer: "true"
+      internalNode: "true"
+      nodeName: encodeshelf-fixture-node
+      nodeType: mapped
+      auth: "false"
+      openBrowser: "false"
+      cronPluginUpdate: ""
+      transcodecpuWorkers: "1"
+      transcodegpuWorkers: "0"
+      healthcheckcpuWorkers: "0"
+      healthcheckgpuWorkers: "0"
+      maxLogSizeMB: "5"
+      ENCODESHELF_LIBRARY_ID: encodeshelf-fixture
+      ENCODESHELF_WORKER_ID: encodeshelf-fixture-node
+      ENCODESHELF_EXCHANGE: /exchange
+      ENCODESHELF_SCRATCH: /cache
+      ENCODESHELF_CAPACITY_REPORT: /exchange/capacity.json
+      ENCODESHELF_HELPER: /opt/encodeshelf/ffmpeg-encodeshelf
+    volumes:
+      - ${FIXTURE_ROOT:?prepare a synthetic fixture}/server:/app/server
+      - ${FIXTURE_ROOT}/configs:/app/configs
+      - ${FIXTURE_ROOT}/logs:/app/logs
+      - ${FIXTURE_ROOT}/exchange:/exchange
+      - ${FIXTURE_ROOT}/scratch:/temp
+      - ${FIXTURE_ROOT}/scratch:/cache
+      - ${FIXTURE_ROOT}/bin:/opt/encodeshelf:ro
+      - ./capacity-run:/etc/services.d/encodeshelf-capacity/run:ro
+  gateway:
+    image: haproxy:3.2-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+    depends_on: [tdarr]
+    networks: [default, loopback]
+    ports:
+      - "127.0.0.1:${FIXTURE_WEB_PORT:-18265}:8265"
+      - "127.0.0.1:${FIXTURE_API_PORT:-18266}:8266"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+networks:
+  default:
+    internal: true
+  loopback: {}
