@@ -34,6 +34,10 @@ def test_waiting_and_duplicate_plan_retain_id_and_do_not_stage(conversion):
     tick_jobs(settings, store)
     same = enqueue(settings, store, plan["id"])
     assert same["id"] == job["id"]
+    other = plan_encode(settings, store, movie["id"], "compact")
+    assert other["eligible"]
+    with pytest.raises(ValueError, match="different playback preset"):
+        enqueue(settings, store, other["id"])
     assert get_job(store, job["id"])["state"] == "waiting_space"
     assert not Path(job["staged_path"]).exists()
     Path(movie["path"]).touch()
@@ -72,7 +76,34 @@ def test_candidate_requires_stable_hevc_and_matching_streams(conversion, tmp_pat
         validate_candidate(candidate, profile)
 
 
-def test_worker_checks_capacity_and_produces_real_hevc(conversion, monkeypatch, tmp_path):
+def test_plex_hd_checks_decoder_level_and_warns_for_audio_and_subtitles(conversion, tmp_path):
+    from encodeshelf.media import validate_candidate
+    from encodeshelf.queue import plan_encode
+
+    settings, store, movie, _ = conversion
+    source = Path(movie["path"])
+    container = source.with_suffix(".mp4")
+    subtitle = tmp_path / "captions.srt"
+    subtitle.write_text("1\n00:00:00,000 --> 00:00:00,500\nHello\n")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-f", "lavfi", "-i", "sine=d=1",
+                    "-i", str(subtitle), "-map", "0:v:0", "-map", "1:a:0", "-map", "2:s:0",
+                    "-c:v", "libx264", "-level:v", "5.1", "-c:a", "ac3", "-c:s", "mov_text",
+                    str(container)], check=True)
+    scan_root(settings, store, "movie")
+    item = next(f for f in list_files(settings, store)["items"] if f["path"] == str(container))
+    plan = plan_encode(settings, store, item["id"], "plex-hd")
+    assert plan["eligible"], plan["reason"]
+    assert any("audio transcoding" in w for w in plan["warnings"])
+    assert any("subtitle" in w for w in plan["warnings"])
+    with pytest.raises(ValueError, match="decoder level"):
+        validate_candidate(container, plan["profile"])
+
+
+@pytest.mark.parametrize("preset,codec", [
+    ("preserve", "hevc"), ("mp4", "hevc"), ("plex-hd", "h264"), ("hd60", "h264"),
+    ("plex-uhd", "hevc"), ("uhd60", "hevc"), ("cinema", "hevc"), ("compact", "hevc"),
+])
+def test_worker_checks_capacity_and_encodes_selected_preset(conversion, monkeypatch, tmp_path, preset, codec):
     from encodeshelf.queue import plan_encode, enqueue, stage_job
     from encodeshelf.files import fingerprint
 
@@ -85,9 +116,24 @@ def test_worker_checks_capacity_and_produces_real_hevc(conversion, monkeypatch, 
     capacity = dict(time=time.time(), free_bytes=10**11, volume_id="scratch", worker_id="fixture",
                     worker_path=str(locations["scratch"].path), exchanges={str(locations["staging"].path): "staging"})
     report.write_text(json.dumps(capacity))
-    job = enqueue(settings, store, plan_encode(settings, store, movie["id"])["id"])
+    if preset != "preserve":
+        # MP4 marks the primary track default. Use it to exercise cross-container
+        # and same-container plans without changing any stream dispositions.
+        src = Path(movie["path"])
+        mp4 = src.with_suffix(".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-c", "copy", str(mp4)], check=True)
+        scan_root(settings, store, "movie")
+        movie = next(f for f in list_files(settings, store)["items"] if f["path"] == str(mp4))
+    plan = plan_encode(settings, store, movie["id"], preset)
+    assert plan["eligible"], plan["reason"]
+    job = enqueue(settings, store, plan["id"])
     job = stage_job(settings, store, job)
-    target = locations["scratch"].path / "candidate.mkv"
+    manifest = json.loads(Path(job["staged_path"]).with_suffix(".json").read_text())
+    if preset in {"preserve", "mp4"}:
+        assert manifest["version"] == 1 and "encoding" not in manifest
+    else:
+        assert manifest["version"] == 2 and manifest["encoding"] == plan["profile"]["encoding"]
+    target = locations["scratch"].path / ("candidate" + plan["target_extension"])
     for key, value in dict(EXCHANGE=locations["staging"].path, SCRATCH=locations["scratch"].path,
             CAPACITY_REPORT=report, LIBRARY_ID="fixture-lib", WORKER_ID="fixture").items():
         monkeypatch.setenv("ENCODESHELF_" + key, str(value))
@@ -101,7 +147,7 @@ def test_worker_checks_capacity_and_produces_real_hevc(conversion, monkeypatch, 
     result = subprocess.run(command, capture_output=True, timeout=50)
     assert result.returncode == 0, result.stderr
     from encodeshelf.media import validate_candidate
-    assert validate_candidate(target, job["profile"])[1]["video_codec"] == "hevc"
+    assert validate_candidate(target, job["profile"])[1]["video_codec"] == codec
     assert fingerprint(movie["path"]) == movie["fingerprint"]
 
 
@@ -358,3 +404,15 @@ def test_interrupted_discard_retries_after_mount_recovers(conversion,monkeypatch
     final=queue.get_job(restarted,job["id"])
     assert final["state"]=="discarded" and final["cleanup_pending"] is False
     assert not output.exists() and not stage.with_suffix(".json").exists()
+
+@pytest.mark.parametrize("options,reason", [
+    ({"width": 1921}, "1920"), ({"fps": 60}, "30 fps"), ({"fps": None}, "30 fps"),
+    ({"pix_fmt": "yuv420p10le"}, "8-bit"), ({"color_transfer": "arib-std-b67"}, "SDR"),
+])
+def test_plex_hd_preservation_limits(options, reason):
+    from encodeshelf.presets import PRESETS, check_target
+    picture = dict(width=1920, height=1080, pix_fmt="yuv420p")
+    props = {"fps": 30, **options}
+    fps = props.pop("fps")
+    with pytest.raises(ValueError, match=reason):
+        check_target(PRESETS["plex-hd"], {**picture, **props}, fps)

@@ -298,6 +298,30 @@ test("preflight names the exact source and displays its hardlink warning before 
   );
 });
 
+test("playback presets explain target limits and recheck the exact source", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  const row = page.locator(".media-row").filter({ hasText: "Browser codec pair" });
+  await row.getByRole("button", { name: "Convert", exact: true }).click();
+  const picker = row.getByLabel("Playback preset");
+  await expect(picker.locator("option")).toHaveCount(8);
+  await picker.selectOption("plex-hd");
+  await expect(row.locator(".preset-details")).toContainText("H.264 L4.0");
+  await expect(row.locator(".preset-details")).toContainText("8 Mbps video cap");
+  const queue = row.getByRole("button", { name: "Queue conversion" });
+  await expect(queue).toBeEnabled();
+  await picker.selectOption("compact");
+  await expect(row.locator(".preset-details")).toContainText("CPU CRF 26");
+  await expect(queue).toBeEnabled();
+  await row.getByRole("button", { name: "Cancel" }).click();
+  const archive = page.locator(".media-row").filter({ hasText: "Evening Reel" }).filter({ hasText: "archive" });
+  await archive.getByRole("button", { name: "Convert", exact: true }).click();
+  await archive.getByLabel("Playback preset").selectOption("plex-hd");
+  await expect(archive.locator(".preflight")).toContainText("MP4 cannot preserve");
+  await expect(archive.getByRole("button", { name: "Queue conversion" })).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test("appearance follows the system and remembers an explicit choice across screens and sign-in", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page);

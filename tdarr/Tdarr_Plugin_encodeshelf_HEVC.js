@@ -4,12 +4,12 @@ const path = require('node:path');
 const details = () => ({
   id: 'Tdarr_Plugin_encodeshelf_HEVC',
   Stage: 'Pre-processing',
-  Name: 'EncodeShelf reviewed HEVC conversion',
+  Name: 'EncodeShelf reviewed video conversion',
   Type: 'Video',
   Operation: 'Transcode',
   Description: 'Process a planned input from the dedicated EncodeShelf exchange.',
-  Version: '1.0.0',
-  Tags: 'pre-processing,ffmpeg,hevc',
+  Version: '1.1.0',
+  Tags: 'pre-processing,ffmpeg,hevc,h264',
   Inputs: [],
 });
 
@@ -30,7 +30,7 @@ function plugin(file, librarySettings, _inputs, otherArguments) {
     const stat = fs.lstatSync(manifestPath);
     if (!stat.isFile() || stat.size > 16384) return result;
     const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    if (m.version !== 1 || m.library_id !== library || m.input !== input.base ||
+    if (![1, 2].includes(m.version) || m.library_id !== library || m.input !== input.base ||
         m.job_id.replace(/-/g, '') !== ids[1] || m.attempt !== ids[2] ||
         !['.mkv', '.mov', '.mp4', '.m4v'].includes(m.target_extension)) return result;
     const cache = path.parse(otherArguments.cacheFilePath);
@@ -40,7 +40,7 @@ function plugin(file, librarySettings, _inputs, otherArguments) {
       cliPath: process.env.ENCODESHELF_HELPER || '/opt/encodeshelf/ffmpeg-encodeshelf',
       args: [otherArguments.ffmpegPath, file._id, output], outputPath: output,
     };
-    result.infoLog = 'EncodeShelf HEVC · job ' + m.job_id + ' · attempt ' + m.attempt;
+    result.infoLog = 'EncodeShelf conversion · job ' + m.job_id + ' · attempt ' + m.attempt;
     result.processFile = true;
   } catch (error) {
     result.infoLog = 'Invalid EncodeShelf profile manifest: ' + error.message;

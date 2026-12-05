@@ -127,6 +127,41 @@ def encode(command, check):
                 proc.wait()
 
 
+def encoder_options(manifest, index):
+    if manifest["version"] == 1:
+        codec, crf, cq, cap, level = "hevc", 22, 25, 0, ""
+    else:
+        settings = manifest["encoding"]
+        codec, crf, cq = settings["codec"], settings["crf"], settings["cq"]
+        cap, level = settings["max_mbps"], settings["level"]
+        if (codec not in {"h264", "hevc"} or not all(type(n) is int for n in (crf, cq, cap))
+                or not (0 <= crf <= 51 and 0 <= cq <= 51 and 0 <= cap <= 100)
+                or level not in {"", "4.0", "4.2", "5.0", "5.1"}):
+            raise ValueError("Invalid encoder settings in profile manifest")
+    common = []
+    if cap:
+        common += [f"-maxrate:{index}", f"{cap}M", f"-bufsize:{index}", f"{cap * 2}M"]
+    cpu = "libx265" if codec == "hevc" else "libx264"
+    cpu_extra = []
+    if codec == "hevc":
+        params = "pools=2:frame-threads=2"
+        if level:
+            params += ":level-idc=" + level
+        cpu_extra = ["-x265-params", params]
+    else:
+        common += [f"-profile:{index}", "high", f"-refs:{index}", "3"]
+    gpu_extra = []
+    if level:
+        gpu_extra = [f"-level:{index}", level]
+        if codec == "h264":
+            cpu_extra = gpu_extra
+        elif manifest["pixel_format"] == "yuv420p10le":
+            gpu_extra += [f"-profile:{index}", "main10"]
+    gpu = [f"-c:{index}", codec + "_nvenc", "-preset", "p7", "-rc", "vbr", "-cq", str(cq), f"-b:{index}", "0"]
+    software = [f"-c:{index}", cpu, "-preset", "slow", "-crf", str(crf)]
+    return codec, [gpu + common + gpu_extra, software + common + cpu_extra]
+
+
 def main(ffmpeg, input_path, output_path):
     source, output = Path(input_path), Path(output_path)
     exchange = Path(os.environ["ENCODESHELF_EXCHANGE"])
@@ -138,7 +173,7 @@ def main(ffmpeg, input_path, output_path):
         raise ValueError("Expected a job input in the exchange and an unpublished scratch output")
     manifest = read_json(source.with_suffix(".json"))
     worker = os.environ["ENCODESHELF_WORKER_ID"]
-    if (manifest["version"] != 1 or manifest["library_id"] != os.environ["ENCODESHELF_LIBRARY_ID"]
+    if (manifest["version"] not in (1, 2) or manifest["library_id"] != os.environ["ENCODESHELF_LIBRARY_ID"]
             or manifest["input"] != source.name or manifest["target_extension"] != output.suffix
             or manifest["scratch"]["worker_id"] != worker
             or source.stem != f'{UUID(manifest["job_id"]).hex}-{manifest["attempt"]}'
@@ -152,11 +187,9 @@ def main(ffmpeg, input_path, output_path):
     index = manifest["video_index"]
     prefix = [ffmpeg, "-nostdin", "-hide_banner", "-y", "-i", str(source), "-map", "0",
               "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", f"-pix_fmt:{index}", manifest["pixel_format"]]
+    codec, attempts = encoder_options(manifest, index)
     mux = ["-f", "matroska"] if output.suffix == ".mkv" else [
-        f"-tag:{index}", "hvc1", "-movflags", "+faststart", "-f", "mov" if output.suffix == ".mov" else "mp4"]
-    attempts = [[f"-c:{index}", "hevc_nvenc", "-preset", "p7", "-rc", "vbr", "-cq", "25", f"-b:{index}", "0"],
-                [f"-c:{index}", "libx265", "-preset", "slow", "-crf", "22",
-                 "-x265-params", "pools=2:frame-threads=2"]]
+        f"-tag:{index}", "hvc1" if codec == "hevc" else "avc1", "-movflags", "+faststart", "-f", "mov" if output.suffix == ".mov" else "mp4"]
     fd, temporary_path = tempfile.mkstemp(dir=output.parent, prefix=".encodeshelf-", suffix=output.suffix)
     os.close(fd)
     temporary = Path(temporary_path)

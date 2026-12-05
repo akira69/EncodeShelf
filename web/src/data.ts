@@ -31,6 +31,7 @@ export interface Film extends Metrics {
   episode?: number;
 }
 export interface Job {
+  preset_label?: string;
   id: string;
   file_id: string;
   state: string;

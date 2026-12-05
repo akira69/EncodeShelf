@@ -1161,3 +1161,7 @@ th { font-weight: 600; }
   .accent-swatches label > span { forced-color-adjust: none; }
   .accent-swatches :checked + span { outline-color: Highlight; }
 }
+.media-row .preflight { width: clamp(240px, 23vw, 360px); max-width: 100%; }
+.preflight select { width: 100%; margin-block: 4px; }
+.preset-details { margin-block: 8px; color: var(--muted); line-height: 1.45; }
+.preset-details p + p { margin-top: 5px; }

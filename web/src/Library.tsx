@@ -21,7 +21,22 @@ export function Poster({ id }: { id?: string }) {
     </span>
   );
 }
+interface EncodePreset {
+  id: string;
+  label: string;
+  advice: string;
+  container: string;
+  codec: string;
+  crf: number;
+  cq: number;
+  max_mbps: number;
+  max_bit_depth: number;
+  level: string;
+  limit: [number, number, number] | null;
+}
 interface Plan {
+  profile_id: string;
+  presets: EncodePreset[];
   id: string;
   eligible: boolean;
   reason?: string;
@@ -46,7 +61,7 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
     }
   }
   async function submit() {
-    if (!plan?.eligible) return;
+    if (!plan?.eligible || plan.profile_id !== profile) return;
     setBusy(true);
     try {
       await api("/jobs", "POST", { plan_id: plan.id });
@@ -59,6 +74,7 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
       setBusy(false);
     }
   }
+  const preset = plan?.presets.find(option => option.id === profile);
   return (
     <div>
       <button className="outline" disabled={busy || queued} onClick={() => prepare(profile)}>
@@ -69,25 +85,33 @@ export function Convert({ film, onQueue }: { film: Film; onQueue: () => Promise<
           <strong>{film.title}</strong>
           <p className="path">{film.path}</p>
           <label>
-            Encode profile
+            Playback preset
             <select
+              disabled={busy}
               value={profile}
               onChange={(e) => {
                 setProfile(e.target.value);
                 void prepare(e.target.value);
               }}
             >
-              <option value="preserve">HEVC · original container</option>
-              <option value="mp4">HEVC · MP4</option>
+              {plan.presets.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
-          {plan.reason && <p>{plan.reason}</p>}
-          {plan.warnings.map((w) => (
+          {preset && <div className="preset-details">
+            <p>{preset.advice}</p>
+            <p><strong>{preset.codec === "hevc" ? "HEVC" : "H.264"}{preset.level && " L" + preset.level}</strong>
+              {" · "}{preset.container.startsWith(".") ? preset.container.slice(1).toUpperCase() : preset.container}
+              {" · CPU CRF "}{preset.crf}{" · NVIDIA CQ "}{preset.cq}</p>
+            {preset.limit && <p>{preset.max_bit_depth === 8 ? "8-bit SDR" : "8-bit or 10-bit SDR"} up to {preset.limit[0]} × {preset.limit[1]} at {preset.limit[2]} fps.
+              {" "}{preset.max_mbps} Mbps video cap. Audio and subtitles are copied.</p>}
+          </div>}
+          {plan.profile_id === profile && plan.reason && <p>{plan.reason}</p>}
+          {plan.profile_id === profile && plan.warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}
           <div className="buttons">
-            <button onClick={() => setPlan(null)}>Cancel</button>
-            <button className="primary" disabled={!plan.eligible || busy} onClick={submit}>
+            <button disabled={busy} onClick={() => setPlan(null)}>Cancel</button>
+            <button className="primary" disabled={!plan.eligible || plan.profile_id !== profile || busy} onClick={submit}>
               Queue conversion
             </button>
           </div>

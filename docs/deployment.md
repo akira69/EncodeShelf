@@ -20,6 +20,8 @@ Open the app at `http://127.0.0.1:18267`. The generated password is in `$FIXTURE
 
 The recovery action transcodes the previously discarded synthetic episode to MP4, confirms its replacement, and kills the fixture app after publication. It checks the persisted journal, both path claims, the original, the installed candidate and the backup before starting the ordinary application again.
 
+To exercise a TV preset, add `--preset plex-hd` or `--preset uhd60` to the replace or discard command on a fresh fixture. The client checks the chosen codec, serves both comparison clips and verifies the resulting file hashes.
+
 The app can replace only the generated media in this fixture. The Tdarr server and mapped node share an internal network and see the exchange and worker scratch. Each fixture run creates separate temporary server, plugin, state and media directories. The supervisor runs the capacity publisher every ten seconds. The classic plugin calls the helper at `/opt/encodeshelf/ffmpeg-encodeshelf`. To shut down this project and keep its files for inspection, use the same environment as at startup.
 
 ```sh
@@ -47,7 +49,7 @@ The example uses `allow_replace = false` and a read-only media bind. To authoriz
 
 ## Connect a dedicated Tdarr library
 
-Use a mapped Linux node. Install `tdarr/Tdarr_Plugin_encodeshelf_HEVC.js` in the server's local classic plugin directory, sync it to the node and select it as the library's sole plugin. Put the executable `tdarr/ffmpeg-encodeshelf` on the node. The node also needs Python 3.12 and a working FFmpeg with libx265. The helper attempts NVIDIA HEVC first. The isolated CPU run exercised libx265 fallback.
+Use a mapped Linux node. Install `tdarr/Tdarr_Plugin_encodeshelf_HEVC.js` in the server's local classic plugin directory, sync it to the node and select it as the library's sole plugin. Put the executable `tdarr/ffmpeg-encodeshelf` on each mapped worker. Use Python 3.12 or newer and FFmpeg with libx264 and libx265. The helper tries NVIDIA encoding for the selected codec, then falls back to software. When upgrading, update both the classic plugin and the helper before selecting a new preset. Both accept the original manifest format for staged jobs.
 
 Set the library source to `/exchange/input`, enable folder-to-folder conversion to `/exchange/output`, keep the source copy, and use a dedicated cache folder such as `/cache/tdarr`. Keep the cache folder below the scratch mount so that Tdarr's cleanup leaves the mount marker and worker reservations intact. Disable folder watching and scheduled/startup scans. The app submits exact staged paths. Tdarr must wait for a staged verdict before publishing into the exchange output.
 

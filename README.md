@@ -7,7 +7,7 @@ EncodeShelf is a single-owner, self-hosted review queue for media conversions. B
 ## What you can do
 
 - Browse movies and episodes by folder, expand duplicate groups, and see which exact file an encode will use.
-- Review a smaller HEVC candidate with synchronized playback and a draggable wipe. Discard it or confirm replacement of the selected original.
+- Choose an H.264 or HEVC playback preset for your TV or Plex player. Review a smaller candidate with synchronized playback and a draggable wipe before replacing the original. [Playback preset guide](docs/playback-presets.md)
 - Set separate locations for Tdarr scratch, staged files, previews, and original backups. The queue identifies the filesystem that is short on space.
 - Choose light, dark, or system appearance and one of twelve accent colors.
 

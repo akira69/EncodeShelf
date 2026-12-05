@@ -2,9 +2,11 @@
 import json
 import math
 import os
+from fractions import Fraction
 from pathlib import Path
 import subprocess
 
+from .presets import PRESETS, check_target
 from .catalog import probe_fd, technical
 from .files import fingerprint, identity, opened
 
@@ -30,7 +32,8 @@ def inventory(probe):
 
 
 def inspect_source(path, expected, profile_id):
-    if profile_id not in {"preserve", "mp4"}:
+    preset = PRESETS.get(profile_id)
+    if preset is None:
         raise ValueError("Unknown conversion profile")
     path = Path(path)
     suffix = path.suffix.lower()
@@ -47,7 +50,7 @@ def inspect_source(path, expected, profile_id):
             raise ValueError("Cannot verify source streams and duration") from exc
         if fingerprint(path) != expected:
             raise ValueError("Source changed during preflight")
-    target = ".mp4" if profile_id == "mp4" else suffix
+    target = preset.extension or suffix
     muxer = "matroska" if target == ".mkv" else "mov" if target == ".mov" else "mp4"
     if (("matroska" if suffix == ".mkv" else "mov") not in probe["format"]["format_name"].split(",")
             or not math.isfinite(metrics["duration"]) or metrics["duration"] <= 0):
@@ -64,6 +67,14 @@ def inspect_source(path, expected, profile_id):
         raise ValueError("Cannot verify preservation of HDR or video side data for this source")
     if video.get("field_order") or video.get("pix_fmt") not in {"yuv420p", "yuv420p10le"}:
         raise ValueError("The video field order or pixel format is unsupported")
+    check_target(preset, video, metrics["fps"])
+    if preset.limit:
+        # A variable-rate stream can fit on average but exceed the target when it speeds up.
+        try:
+            nominal_rate = Fraction(probe["streams"][videos[0]]["r_frame_rate"])
+        except (KeyError, ValueError, ZeroDivisionError) as exc:
+            raise ValueError("Cannot verify the nominal frame rate for this TV preset") from exc
+        check_target(preset, video, nominal_rate)
     if muxer != "matroska":
         for kind in ("video", "audio"):
             group = [t for t in tracks if t["type"] == kind and "attached_pic" not in t["flags"]]
@@ -76,7 +87,8 @@ def inspect_source(path, expected, profile_id):
                        "subtitle": {"mov_text"}, "video": {"mjpeg", "png"}}
             if i != videos[0] and track["codec"] not in allowed.get(track["type"], set()):
                 raise ValueError(f"Cannot preserve the {track['codec']} track in this container")
-    return dict(profile_id=profile_id, target_extension=target, muxer=muxer,
+    encoding = {} if profile_id in {"preserve", "mp4"} else {"encoding": preset.encoder()}
+    return dict(**encoding, profile_id=profile_id, target_extension=target, muxer=muxer,
                 video_index=videos[0], tracks=tracks, chapters=chapters, metrics=metrics)
 
 
@@ -91,10 +103,24 @@ def validate_candidate(path, profile):
         except (subprocess.SubprocessError, KeyError, ValueError, StopIteration) as exc:
             raise ValueError("Converted file has an unreadable media inventory") from exc
         idx = profile["video_index"]
-        if len(tracks) <= idx or tracks[idx]["codec"] != "hevc":
-            raise ValueError("Converted file does not contain the expected HEVC video")
+        encoding = profile.get("encoding", {})
+        codec = encoding.get("codec", "hevc")
+        if len(tracks) <= idx or tracks[idx]["codec"] != codec:
+            raise ValueError(f"Converted file does not contain the expected {codec.upper()} video")
+        if level := encoding.get("level"):
+            stream = probe["streams"][idx]
+            max_level = round(float(level) * (30 if codec == "hevc" else 10))
+            if not 0 < (stream.get("level") or 0) <= max_level:
+                raise ValueError("Converted video exceeds the selected decoder level or has no verifiable level")
+            allowed = {"High", "Main", "Baseline", "Constrained Baseline"} if codec == "h264" else {"Main", "Main 10"}
+            if profile["profile_id"] == "plex-uhd":
+                allowed = {"Main"}
+            if stream.get("profile") not in allowed:
+                raise ValueError("Converted video has an unsupported decoder profile")
+            if stream.get("codec_tag_string") != ("avc1" if codec == "h264" else "hvc1"):
+                raise ValueError("Converted MP4 video tag differs from the playback target")
         expected = [dict(t) for t in profile["tracks"]]
-        expected[idx]["codec"] = "hevc"
+        expected[idx]["codec"] = codec
         if tracks != expected or chapters != profile["chapters"]:
             raise ValueError("Converted stream, language, disposition, color or chapter inventory changed")
         mux = "matroska" if profile["muxer"] == "matroska" else "mov"

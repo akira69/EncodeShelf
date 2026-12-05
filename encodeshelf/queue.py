@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 import httpx
 from pydantic import BaseModel
 
+from .presets import PRESETS, catalog
 from . import media, storage, tdarr
 from .catalog import get_file
 from .files import checksum, copy_verified, directory, fingerprint, identity, opened
@@ -52,6 +53,15 @@ def plan_encode(settings, store, file_id, profile_id="preserve"):
         profile = media.inspect_source(item["path"], item["fingerprint"], profile_id)
         if change_time(item["path"], item["fingerprint"]) != ctime:
             raise ValueError("Source changed during preflight")
+        if PRESETS[profile_id].limit:
+            if (profile["tracks"][profile["video_index"]]["codec"] == profile["encoding"]["codec"]
+                    and Path(item["path"]).suffix.lower() == profile["target_extension"]):
+                plan["warnings"].append("This file already uses the target video codec and container. Check Plex playback information before re-encoding a file that already Direct Plays.")
+            audio = [t for t in profile["tracks"] if t["type"] == "audio"]
+            if any(t["codec"] != "aac" or t.get("channels", 0) > 2 for t in audio):
+                plan["warnings"].append("Audio is copied. Selecting a track other than AAC mono/stereo may require Plex audio transcoding on this player.")
+            if any(t["type"] == "subtitle" for t in profile["tracks"]):
+                plan["warnings"].append("Subtitles are copied. Selecting an unsupported subtitle may require Plex to burn it into the video.")
         if os.stat(item["path"], follow_symlinks=False).st_nlink > 1:
             plan["warnings"].append("Other hardlinks may retain the original bytes after replacement.")
         if profile["target_extension"] != Path(item["path"]).suffix.lower():
@@ -92,7 +102,10 @@ def enqueue(settings, store, plan_id):
         prior = db.execute("""SELECT * FROM jobs WHERE file_id=?
             AND state NOT IN ('complete','discarded','failed','no_savings')""", (file_id,)).fetchone()
         if prior:
-            return public(prior)
+            existing = public(prior)
+            if existing.get("profile_id", "preserve") != plan.get("profile_id", "preserve"):
+                raise ValueError("This file already has an active job with a different playback preset. Open Review Queue to inspect it.")
+            return existing
         if db.execute("SELECT 1 FROM path_claims WHERE path=?", (plan["path"],)).fetchone():
             raise ValueError("A replacement already owns this library path")
         ctime = change_time(plan["path"], plan["original"])
@@ -106,7 +119,8 @@ def enqueue(settings, store, plan_id):
         exchange = Path(bound["staging"]["path"])
         details = {k: plan[k] for k in ("path", "title", "root_id", "original", "profile", "profile_id",
                                           "target_extension", "warnings","artwork_id","edition") if k in plan}
-        details.update(original_ctime_ns=ctime, bindings=bound, attempt=attempt, library=settings.services["tdarr"].library_id,
+        details.update(preset_label=PRESETS[plan.get("profile_id", "preserve")].label,
+                       original_ctime_ns=ctime, bindings=bound, attempt=attempt, library=settings.services["tdarr"].library_id,
                        input_alias=str(Path(bound["staging"]["worker_path"]) / "input" / input_name),
                        staged_path=str(exchange / "input" / input_name),
                        candidate_path=str(exchange / "output" / (stem + plan["target_extension"])),
@@ -143,7 +157,9 @@ def manifest(job):
     def worker_mount(role):
         loc = job["bindings"][role]
         return {k:loc[k] for k in ("id","worker_id","volume_id","worker_path","mount_marker","marker_value","reserve_bytes") if k in loc}
-    return dict(version=1, job_id=job["id"], attempt=job["attempt"], library_id=job["library"],
+    encoding = job["profile"].get("encoding")
+    version_fields = dict(version=2, encoding=encoding) if encoding else dict(version=1)
+    return dict(**version_fields, job_id=job["id"], attempt=job["attempt"], library_id=job["library"],
                 input=Path(job["staged_path"]).name, size=job["original"][2],
                 target_extension=job["target_extension"], video_index=job["profile"]["video_index"],
                 pixel_format=job["profile"]["tracks"][job["profile"]["video_index"]]["pix_fmt"],
@@ -465,7 +481,7 @@ def run(request, fn, *args):
 
 @router.post("/encode-plans")
 def plan_api(request: Request, body: PlanRequest):
-    return run(request, plan_encode, body.file_id, body.profile_id)
+    return {**run(request, plan_encode, body.file_id, body.profile_id), "presets": catalog()}
 
 
 @router.post("/jobs")

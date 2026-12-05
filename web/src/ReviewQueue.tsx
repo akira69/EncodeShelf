@@ -262,6 +262,7 @@ export function ReviewQueue({
                         <details>
                           <summary>File details</summary>
                           <p className="path">{j.path}</p>
+                          {j.preset_label && <p>Playback preset · {j.preset_label}</p>}
                           <p>Original · {metric(j.original_metrics)}</p>
                           <p>Converted · {metric(j.candidate_metrics)}</p>
                           <p>Queued {new Date(j.created_at * 1000).toLocaleString()}</p>
